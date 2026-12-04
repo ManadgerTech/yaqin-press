@@ -1,0 +1,998 @@
+{
+ "sources": [
+  {
+   "id": "hespress-ar",
+   "name": "هسبريس",
+   "lang": "ar",
+   "url": "https://www.hespress.com/feed",
+   "mode": "rss"
+  },
+  {
+   "id": "hespress-fr",
+   "name": "Hespress FR",
+   "lang": "fr",
+   "url": "https://fr.hespress.com/feed",
+   "mode": "rss"
+  },
+  {
+   "id": "hespress-en",
+   "name": "Hespress EN",
+   "lang": "en",
+   "url": "https://en.hespress.com/feed",
+   "mode": "rss"
+  },
+  {
+   "id": "lakome2",
+   "name": "لكم",
+   "lang": "ar",
+   "url": "https://www.lakome2.com/feed",
+   "mode": "rss"
+  },
+  {
+   "id": "yabiladi-fr",
+   "name": "Yabiladi",
+   "lang": "fr",
+   "url": "https://www.yabiladi.com/rss/maroc.xml",
+   "mode": "rss"
+  },
+  {
+   "id": "yabiladi-ar",
+   "name": "يا بلادي",
+   "lang": "ar",
+   "url": "https://ar.yabiladi.com/rss/maroc.xml",
+   "mode": "rss"
+  },
+  {
+   "id": "kech24",
+   "name": "كِشّ 24",
+   "lang": "ar",
+   "url": "https://www.kech24.com/feed",
+   "mode": "rss"
+  },
+  {
+   "id": "barlamane",
+   "name": "بَرلمان.كوم",
+   "lang": "ar",
+   "url": "https://www.barlamane.com/feed",
+   "mode": "rss"
+  },
+  {
+   "id": "febrayer",
+   "name": "فبراير",
+   "lang": "ar",
+   "url": "https://www.febrayer.com/feed",
+   "mode": "rss"
+  },
+  {
+   "id": "bladi",
+   "name": "Bladi.net",
+   "lang": "fr",
+   "url": "https://www.bladi.net/feed",
+   "mode": "rss"
+  },
+  {
+   "id": "agadir24",
+   "name": "Agadir24",
+   "lang": "fr",
+   "url": "https://www.agadir24.info/feed",
+   "mode": "rss"
+  },
+  {
+   "id": "leseco",
+   "name": "L'Economiste",
+   "lang": "fr",
+   "url": "https://www.leseco.ma/feed",
+   "mode": "rss"
+  },
+  {
+   "id": "libe",
+   "name": "Libération",
+   "lang": "fr",
+   "url": "https://www.libe.ma/feed",
+   "mode": "rss"
+  },
+  {
+   "id": "assahifa",
+   "name": "الصحيفة",
+   "lang": "ar",
+   "url": "https://www.assahifa.com/feed",
+   "mode": "rss"
+  },
+  {
+   "id": "le7tv",
+   "name": "Le7tv",
+   "lang": "fr",
+   "url": "https://www.le7tv.ma/feed",
+   "mode": "rss"
+  },
+  {
+   "id": "alhayat24",
+   "name": "الحياة 24",
+   "lang": "ar",
+   "url": "https://www.alhayat24.com/feed",
+   "mode": "rss"
+  },
+  {
+   "id": "2m-ma",
+   "name": "2M",
+   "lang": "ar",
+   "url": "https://news.google.com/rss/search?q=site%3A2m.ma+when%3A7d&hl=ar&gl=MA&ceid=MA:ar",
+   "mode": "gnews"
+  },
+  {
+   "id": "achkayen-com",
+   "name": "آشكاين",
+   "lang": "ar",
+   "url": "https://achkayen.com/feed",
+   "mode": "rss"
+  },
+  {
+   "id": "agadirpress-com",
+   "name": "أكادير بريس",
+   "lang": "ar",
+   "url": "https://agadirpress.com/rss.xml",
+   "mode": "rss"
+  },
+  {
+   "id": "ahdath-info",
+   "name": "أحداث.أنفو",
+   "lang": "ar",
+   "url": "https://ahdath.info/feed",
+   "mode": "rss"
+  },
+  {
+   "id": "akhbarona-com",
+   "name": "أخبارنا",
+   "lang": "ar",
+   "url": "https://news.google.com/rss/search?q=site%3Aakhbarona.com+when%3A7d&hl=ar&gl=MA&ceid=MA:ar",
+   "mode": "gnews"
+  },
+  {
+   "id": "al3omk-com",
+   "name": "العمق المغربي",
+   "lang": "ar",
+   "url": "https://al3omk.com/feed",
+   "mode": "rss"
+  },
+  {
+   "id": "alakhbar-press-ma",
+   "name": "الأخبار جريدة إلكترونية مغربية مستقلة",
+   "lang": "ar",
+   "url": "https://alakhbar.press.ma/feed",
+   "mode": "rss"
+  },
+  {
+   "id": "alalam-ma",
+   "name": "العالم",
+   "lang": "ar",
+   "url": "https://news.google.com/rss/search?q=site%3Aalalam.ma+when%3A7d&hl=ar&gl=MA&ceid=MA:ar",
+   "mode": "gnews"
+  },
+  {
+   "id": "alaoual-com",
+   "name": "الأول",
+   "lang": "ar",
+   "url": "https://alaoual.com/feed",
+   "mode": "rss"
+  },
+  {
+   "id": "albayane-press-ma",
+   "name": "البيان",
+   "lang": "fr",
+   "url": "https://news.google.com/rss/search?q=site%3Aalbayane.press.ma+when%3A7d&hl=fr&gl=MA&ceid=MA:fr",
+   "mode": "gnews"
+  },
+  {
+   "id": "alhadath-ma",
+   "name": "Alhadath الحدث",
+   "lang": "ar",
+   "url": "https://alhadath.ma/feed",
+   "mode": "rss"
+  },
+  {
+   "id": "alhadathpress-com",
+   "name": "الحدث بريس",
+   "lang": "ar",
+   "url": "https://alhadathpress.com/feed",
+   "mode": "rss"
+  },
+  {
+   "id": "alittihad-ma",
+   "name": "الاتحاد الاشتراكي",
+   "lang": "ar",
+   "url": "https://alittihad.ma/feed",
+   "mode": "rss"
+  },
+  {
+   "id": "aljarida-ma",
+   "name": "الجريدة",
+   "lang": "ar",
+   "url": "https://aljarida.ma/feed",
+   "mode": "rss"
+  },
+  {
+   "id": "aljarida24-ma",
+   "name": "الجريدة 24",
+   "lang": "ar",
+   "url": "https://aljarida24.ma/feed",
+   "mode": "rss"
+  },
+  {
+   "id": "almaghribtoday-net",
+   "name": "المغرب اليوم",
+   "lang": "ar",
+   "url": "https://news.google.com/rss/search?q=site%3Aalmaghribtoday.net+when%3A7d&hl=ar&gl=MA&ceid=MA:ar",
+   "mode": "gnews"
+  },
+  {
+   "id": "almassae-com",
+   "name": "جريدة المساء",
+   "lang": "ar",
+   "url": "https://almassae.com/feed",
+   "mode": "rss"
+  },
+  {
+   "id": "alousboue-ma",
+   "name": "الأسبوع الصحفي",
+   "lang": "ar",
+   "url": "https://alousboue.ma/feed",
+   "mode": "rss"
+  },
+  {
+   "id": "alyaoum24-com",
+   "name": "اليوم 24",
+   "lang": "ar",
+   "url": "https://news.google.com/rss/search?q=site%3Aalyaoum24.com+when%3A7d&hl=ar&gl=MA&ceid=MA:ar",
+   "mode": "gnews"
+  },
+  {
+   "id": "anbaaexpress-ma",
+   "name": "أنباء إكسبريس",
+   "lang": "ar",
+   "url": "https://anbaaexpress.ma/feed",
+   "mode": "rss"
+  },
+  {
+   "id": "anfaspress-com",
+   "name": "أنفاس بريس",
+   "lang": "ar",
+   "url": "https://news.google.com/rss/search?q=site%3Aanfaspress.com+when%3A7d&hl=ar&gl=MA&ceid=MA:ar",
+   "mode": "gnews"
+  },
+  {
+   "id": "ar-le360-ma",
+   "name": "Le360 عربي",
+   "lang": "ar",
+   "url": "https://news.google.com/rss/search?q=site%3Aar.le360.ma+when%3A7d&hl=ar&gl=MA&ceid=MA:ar",
+   "mode": "gnews"
+  },
+  {
+   "id": "assabah-ma",
+   "name": "الصباح",
+   "lang": "ar",
+   "url": "https://news.google.com/rss/search?q=site%3Aassabah.ma+when%3A7d&hl=ar&gl=MA&ceid=MA:ar",
+   "mode": "gnews"
+  },
+  {
+   "id": "assahraa-ma",
+   "name": "الصحراء المغربية",
+   "lang": "ar",
+   "url": "https://news.google.com/rss/search?q=site%3Aassahraa.ma+when%3A7d&hl=ar&gl=MA&ceid=MA:ar",
+   "mode": "gnews"
+  },
+  {
+   "id": "atlasinfo-fr",
+   "name": "Atlasinfo",
+   "lang": "fr",
+   "url": "https://news.google.com/rss/search?q=site%3Aatlasinfo.fr+when%3A7d&hl=fr&gl=MA&ceid=MA:fr",
+   "mode": "gnews"
+  },
+  {
+   "id": "aujourdhui-ma",
+   "name": "Aujourd'hui le Maroc",
+   "lang": "fr",
+   "url": "https://aujourdhui.ma/feed",
+   "mode": "rss"
+  },
+  {
+   "id": "azemmour24-com",
+   "name": "أزمور 24",
+   "lang": "ar",
+   "url": "https://azemmour24.com/feed",
+   "mode": "rss"
+  },
+  {
+   "id": "azilal24-com",
+   "name": "أزيلال 24",
+   "lang": "ar",
+   "url": "https://azilal24.com/feed",
+   "mode": "rss"
+  },
+  {
+   "id": "bayanealyaoume-press-ma",
+   "name": "بيان اليوم",
+   "lang": "ar",
+   "url": "https://news.google.com/rss/search?q=site%3Abayanealyaoume.press.ma+when%3A7d&hl=ar&gl=MA&ceid=MA:ar",
+   "mode": "gnews"
+  },
+  {
+   "id": "boursenews-ma",
+   "name": "Boursenews",
+   "lang": "fr",
+   "url": "https://news.google.com/rss/search?q=site%3Aboursenews.ma+when%3A7d&hl=fr&gl=MA&ceid=MA:fr",
+   "mode": "gnews"
+  },
+  {
+   "id": "casa24-ma",
+   "name": "Casa24",
+   "lang": "ar",
+   "url": "https://news.google.com/rss/search?q=site%3Acasa24.ma+when%3A7d&hl=ar&gl=MA&ceid=MA:ar",
+   "mode": "gnews"
+  },
+  {
+   "id": "challenge-ma",
+   "name": "challenge.ma",
+   "lang": "fr",
+   "url": "https://challenge.ma/feed",
+   "mode": "rss"
+  },
+  {
+   "id": "chamalpress-com",
+   "name": "Chamalpress",
+   "lang": "ar",
+   "url": "https://chamalpress.com/feed",
+   "mode": "rss"
+  },
+  {
+   "id": "cio-mag-com",
+   "name": "CIOMAG",
+   "lang": "fr",
+   "url": "https://cio-mag.com/feed",
+   "mode": "rss"
+  },
+  {
+   "id": "diplomatie-ma",
+   "name": "Diplomatie.ma",
+   "lang": "ar",
+   "url": "https://news.google.com/rss/search?q=site%3Adiplomatie.ma+when%3A7d&hl=ar&gl=MA&ceid=MA:ar",
+   "mode": "gnews"
+  },
+  {
+   "id": "ecoactu-ma",
+   "name": "EcoActu",
+   "lang": "fr",
+   "url": "https://ecoactu.ma/feed/",
+   "mode": "rss"
+  },
+  {
+   "id": "ecomnewsmed-com",
+   "name": "EcoNewsMed",
+   "lang": "fr",
+   "url": "https://news.google.com/rss/search?q=site%3Aecomnewsmed.com+when%3A7d&hl=fr&gl=MA&ceid=MA:fr",
+   "mode": "gnews"
+  },
+  {
+   "id": "elbotola-com",
+   "name": "البطولة",
+   "lang": "ar",
+   "url": "https://news.google.com/rss/search?q=site%3Aelbotola.com+when%3A7d&hl=ar&gl=MA&ceid=MA:ar",
+   "mode": "gnews"
+  },
+  {
+   "id": "eljadida24-com",
+   "name": "الجديدة 24",
+   "lang": "ar",
+   "url": "https://news.google.com/rss/search?q=site%3Aeljadida24.com+when%3A7d&hl=ar&gl=MA&ceid=MA:ar",
+   "mode": "gnews"
+  },
+  {
+   "id": "en-yabiladi-com",
+   "name": "en.yabiladi.com",
+   "lang": "en",
+   "url": "https://en.yabiladi.com/rss",
+   "mode": "rss"
+  },
+  {
+   "id": "enass-ma",
+   "name": "Enass",
+   "lang": "fr",
+   "url": "https://enass.ma/feed",
+   "mode": "rss"
+  },
+  {
+   "id": "fes24-com",
+   "name": "فاس24",
+   "lang": "ar",
+   "url": "https://fes24.com/feed",
+   "mode": "rss"
+  },
+  {
+   "id": "fnh-ma",
+   "name": "Finances News Hebdo",
+   "lang": "fr",
+   "url": "https://fnh.ma/feed.xml",
+   "mode": "rss"
+  },
+  {
+   "id": "fr-hibapress-com",
+   "name": "Hibapress FR",
+   "lang": "fr",
+   "url": "https://news.google.com/rss/search?q=site%3Afr.hibapress.com+when%3A7d&hl=fr&gl=MA&ceid=MA:fr",
+   "mode": "gnews"
+  },
+  {
+   "id": "fr-le360-ma",
+   "name": "Le360 FR",
+   "lang": "fr",
+   "url": "https://news.google.com/rss/search?q=site%3Afr.le360.ma+when%3A7d&hl=fr&gl=MA&ceid=MA:fr",
+   "mode": "gnews"
+  },
+  {
+   "id": "goud-ma",
+   "name": "كود",
+   "lang": "ar",
+   "url": "https://news.google.com/rss/search?q=site%3Agoud.ma+when%3A7d&hl=ar&gl=MA&ceid=MA:ar",
+   "mode": "gnews"
+  },
+  {
+   "id": "h24info-ma",
+   "name": "H24info",
+   "lang": "fr",
+   "url": "https://news.google.com/rss/search?q=site%3Ah24info.ma+when%3A7d&hl=fr&gl=MA&ceid=MA:fr",
+   "mode": "gnews"
+  },
+  {
+   "id": "hibapress-com",
+   "name": "هبة بريس",
+   "lang": "ar",
+   "url": "https://news.google.com/rss/search?q=site%3Ahibapress.com+when%3A7d&hl=ar&gl=MA&ceid=MA:ar",
+   "mode": "gnews"
+  },
+  {
+   "id": "industries-ma",
+   "name": "Industries.ma",
+   "lang": "ar",
+   "url": "https://news.google.com/rss/search?q=site%3Aindustries.ma+when%3A7d&hl=ar&gl=MA&ceid=MA:ar",
+   "mode": "gnews"
+  },
+  {
+   "id": "infomediaire-ma",
+   "name": "Infomédiaire",
+   "lang": "fr",
+   "url": "https://infomediaire.ma/?feed=rss2",
+   "mode": "rss"
+  },
+  {
+   "id": "kifache-com",
+   "name": "كيفاش",
+   "lang": "ar",
+   "url": "https://kifache.com/feed",
+   "mode": "rss"
+  },
+  {
+   "id": "laayounepress-com",
+   "name": "العيون بريس",
+   "lang": "ar",
+   "url": "https://laayounepress.com/feed",
+   "mode": "rss"
+  },
+  {
+   "id": "ladepeche-ma",
+   "name": "Webzine High-Tech, Informatique, Web & Entreprise",
+   "lang": "fr",
+   "url": "https://ladepeche.ma/feed",
+   "mode": "rss"
+  },
+  {
+   "id": "lanouvelletribune-info",
+   "name": "La Nouvelle Tribune",
+   "lang": "fr",
+   "url": "https://lanouvelletribune.info/feed",
+   "mode": "rss"
+  },
+  {
+   "id": "lavieeco-com",
+   "name": "La Vie éco",
+   "lang": "fr",
+   "url": "https://lavieeco.com/feed",
+   "mode": "rss"
+  },
+  {
+   "id": "le360-ma",
+   "name": "Le360 (عربي)",
+   "lang": "ar",
+   "url": "https://news.google.com/rss/search?q=site%3Ale360.ma+when%3A7d&hl=ar&gl=MA&ceid=MA:ar",
+   "mode": "gnews"
+  },
+  {
+   "id": "lebrief-ma",
+   "name": "Lebrief",
+   "lang": "fr",
+   "url": "https://lebrief.ma/feed",
+   "mode": "rss"
+  },
+  {
+   "id": "leconomiste-com",
+   "name": "L'Economiste",
+   "lang": "fr",
+   "url": "https://news.google.com/rss/search?q=site%3Aleconomiste.com+when%3A7d&hl=fr&gl=MA&ceid=MA:fr",
+   "mode": "gnews"
+  },
+  {
+   "id": "lecourrierdelatlas-com",
+   "name": "lecourrierdelatlas",
+   "lang": "fr",
+   "url": "https://lecourrierdelatlas.com/feed",
+   "mode": "rss"
+  },
+  {
+   "id": "ledesk-ma",
+   "name": "Le Desk",
+   "lang": "fr",
+   "url": "https://ledesk.ma/feed/",
+   "mode": "rss"
+  },
+  {
+   "id": "lematin-ma",
+   "name": "Le Matin",
+   "lang": "ar",
+   "url": "https://news.google.com/rss/search?q=site%3Alematin.ma+when%3A7d&hl=ar&gl=MA&ceid=MA:ar",
+   "mode": "gnews"
+  },
+  {
+   "id": "lereporter-ma",
+   "name": "lereporter.ma",
+   "lang": "fr",
+   "url": "https://lereporter.ma/feed",
+   "mode": "rss"
+  },
+  {
+   "id": "lesiteinfo-com",
+   "name": "LeSiteinfo",
+   "lang": "fr",
+   "url": "https://lesiteinfo.com/feed",
+   "mode": "rss"
+  },
+  {
+   "id": "lobservateur-info",
+   "name": "L'Observateur du Maroc",
+   "lang": "fr",
+   "url": "https://news.google.com/rss/search?q=site%3Alobservateur.info+when%3A7d&hl=fr&gl=MA&ceid=MA:fr",
+   "mode": "gnews"
+  },
+  {
+   "id": "lopinion-ma",
+   "name": "L'Opinion",
+   "lang": "fr",
+   "url": "https://news.google.com/rss/search?q=site%3Alopinion.ma+when%3A7d&hl=fr&gl=MA&ceid=MA:fr",
+   "mode": "gnews"
+  },
+  {
+   "id": "maghreb-intelligence-com",
+   "name": "Maghreb Intelligence",
+   "lang": "fr",
+   "url": "https://maghreb-intelligence.com/feed",
+   "mode": "rss"
+  },
+  {
+   "id": "mapexpress-ma",
+   "name": "MAP Express",
+   "lang": "ar",
+   "url": "https://news.google.com/rss/search?q=site%3Amapexpress.ma+when%3A7d&hl=ar&gl=MA&ceid=MA:ar",
+   "mode": "gnews"
+  },
+  {
+   "id": "mapnews-ma",
+   "name": "MAP",
+   "lang": "ar",
+   "url": "https://news.google.com/rss/search?q=site%3Amapnews.ma+when%3A7d&hl=ar&gl=MA&ceid=MA:ar",
+   "mode": "gnews"
+  },
+  {
+   "id": "maroc-diplomatique-net",
+   "name": "Maroc Diplomatique",
+   "lang": "fr",
+   "url": "https://maroc-diplomatique.net/feed",
+   "mode": "rss"
+  },
+  {
+   "id": "maroc-ma",
+   "name": "maroc.ma",
+   "lang": "ar",
+   "url": "https://maroc.ma/rss.xml",
+   "mode": "rss"
+  },
+  {
+   "id": "maroc24-com",
+   "name": "Maroc24",
+   "lang": "ar",
+   "url": "https://maroc24.com/rss.xml",
+   "mode": "rss"
+  },
+  {
+   "id": "marrakech24-info",
+   "name": "مراكش 24",
+   "lang": "ar",
+   "url": "https://marrakech24.info/feed",
+   "mode": "rss"
+  },
+  {
+   "id": "marrakechalaan-com",
+   "name": "مراكش الان",
+   "lang": "ar",
+   "url": "https://marrakechalaan.com/feed",
+   "mode": "rss"
+  },
+  {
+   "id": "medi1news-com",
+   "name": "Medi1 News",
+   "lang": "ar",
+   "url": "https://news.google.com/rss/search?q=site%3Amedi1news.com+when%3A7d&hl=ar&gl=MA&ceid=MA:ar",
+   "mode": "gnews"
+  },
+  {
+   "id": "medi1tv-com",
+   "name": "Medi1 TV",
+   "lang": "ar",
+   "url": "https://news.google.com/rss/search?q=site%3Amedi1tv.com+when%3A7d&hl=ar&gl=MA&ceid=MA:ar",
+   "mode": "gnews"
+  },
+  {
+   "id": "medias24-com",
+   "name": "Medias24",
+   "lang": "fr",
+   "url": "https://news.google.com/rss/search?q=site%3Amedias24.com+when%3A7d&hl=fr&gl=MA&ceid=MA:fr",
+   "mode": "gnews"
+  },
+  {
+   "id": "meknespress-com",
+   "name": "مكناس بريس",
+   "lang": "ar",
+   "url": "https://news.google.com/rss/search?q=site%3Ameknespress.com+when%3A7d&hl=ar&gl=MA&ceid=MA:ar",
+   "mode": "gnews"
+  },
+  {
+   "id": "mohammediapress-com",
+   "name": "محمدية بريس أول صحيفة إلكترونية مغربية مستقلة شاملة ومتجددة",
+   "lang": "ar",
+   "url": "https://mohammediapress.com/feed",
+   "mode": "rss"
+  },
+  {
+   "id": "moroccoenglish-com",
+   "name": "Morocco English",
+   "lang": "en",
+   "url": "https://news.google.com/rss/search?q=site%3Amoroccoenglish.com+when%3A7d&hl=en&gl=MA&ceid=MA:en",
+   "mode": "gnews"
+  },
+  {
+   "id": "moroccoworldnews-com",
+   "name": "Morocco World News",
+   "lang": "en",
+   "url": "https://news.google.com/rss/search?q=site%3Amoroccoworldnews.com+when%3A7d&hl=en&gl=MA&ceid=MA:en",
+   "mode": "gnews"
+  },
+  {
+   "id": "mountakhab-ma",
+   "name": "mountakhab.ma",
+   "lang": "ar",
+   "url": "https://mountakhab.ma/?feed=rss2",
+   "mode": "rss"
+  },
+  {
+   "id": "nador24-com",
+   "name": "nador24",
+   "lang": "ar",
+   "url": "https://nador24.com/?feed=rss2",
+   "mode": "rss"
+  },
+  {
+   "id": "nadorcity-com",
+   "name": "NadorCity",
+   "lang": "ar",
+   "url": "https://news.google.com/rss/search?q=site%3Anadorcity.com+when%3A7d&hl=ar&gl=MA&ceid=MA:ar",
+   "mode": "gnews"
+  },
+  {
+   "id": "nadorpress-com",
+   "name": "ناظور بريس NADORPRESS",
+   "lang": "ar",
+   "url": "https://nadorpress.com/feed",
+   "mode": "rss"
+  },
+  {
+   "id": "northafricapost-com",
+   "name": "North Africa Post",
+   "lang": "en",
+   "url": "https://northafricapost.com/feed",
+   "mode": "rss"
+  },
+  {
+   "id": "oujdacity-net",
+   "name": "OujdaCity",
+   "lang": "ar",
+   "url": "https://oujdacity.net/feed",
+   "mode": "rss"
+  },
+  {
+   "id": "quid-ma",
+   "name": "Quid.ma",
+   "lang": "fr",
+   "url": "https://quid.ma/rss",
+   "mode": "rss"
+  },
+  {
+   "id": "rue20-com",
+   "name": "Rue20",
+   "lang": "ar",
+   "url": "https://news.google.com/rss/search?q=site%3Arue20.com+when%3A7d&hl=ar&gl=MA&ceid=MA:ar",
+   "mode": "gnews"
+  },
+  {
+   "id": "safipress-ma",
+   "name": "اسفي بريس",
+   "lang": "ar",
+   "url": "https://safipress.ma/feed",
+   "mode": "rss"
+  },
+  {
+   "id": "saharamedias-net",
+   "name": "صحراء ميديا",
+   "lang": "ar",
+   "url": "https://saharamedias.net/feed",
+   "mode": "rss"
+  },
+  {
+   "id": "sefroupress-com",
+   "name": "جريدة صفرو بريس",
+   "lang": "ar",
+   "url": "https://sefroupress.com/feed",
+   "mode": "rss"
+  },
+  {
+   "id": "smarapress-com",
+   "name": "السمارة بريس",
+   "lang": "ar",
+   "url": "https://news.google.com/rss/search?q=site%3Asmarapress.com+when%3A7d&hl=ar&gl=MA&ceid=MA:ar",
+   "mode": "gnews"
+  },
+  {
+   "id": "snrtnews-com",
+   "name": "SNRT News",
+   "lang": "ar",
+   "url": "https://news.google.com/rss/search?q=site%3Asnrtnews.com+when%3A7d&hl=ar&gl=MA&ceid=MA:ar",
+   "mode": "gnews"
+  },
+  {
+   "id": "sport-maroc-com",
+   "name": "Sport Maroc",
+   "lang": "fr",
+   "url": "https://sport-maroc.com/feed",
+   "mode": "rss"
+  },
+  {
+   "id": "sport-le360-ma",
+   "name": "Le360 Sport",
+   "lang": "ar",
+   "url": "https://news.google.com/rss/search?q=site%3Asport.le360.ma+when%3A7d&hl=ar&gl=MA&ceid=MA:ar",
+   "mode": "gnews"
+  },
+  {
+   "id": "tangerpress-com",
+   "name": "طنجة بريس",
+   "lang": "ar",
+   "url": "https://tangerpress.com/feed",
+   "mode": "rss"
+  },
+  {
+   "id": "tanja7-com",
+   "name": "Tanja7",
+   "lang": "ar",
+   "url": "https://tanja7.com/feed",
+   "mode": "rss"
+  },
+  {
+   "id": "taroudant24-info",
+   "name": "جريدة تارودانت 24",
+   "lang": "ar",
+   "url": "https://taroudant24.info/rss.xml",
+   "mode": "rss"
+  },
+  {
+   "id": "telquel-ma",
+   "name": "TelQuel",
+   "lang": "fr",
+   "url": "https://telquel.ma/feed",
+   "mode": "rss"
+  },
+  {
+   "id": "themoroccopost-com",
+   "name": "The Morocco Post",
+   "lang": "en",
+   "url": "https://themoroccopost.com/feed",
+   "mode": "rss"
+  },
+  {
+   "id": "tiznit24-com",
+   "name": "تيزنيت 24 جريدة الكترونية مغربية",
+   "lang": "ar",
+   "url": "https://tiznit24.com/?feed=rss2",
+   "mode": "rss"
+  },
+  {
+   "id": "zagorapress-com",
+   "name": "Zagora Press",
+   "lang": "ar",
+   "url": "https://zagorapress.com/feed",
+   "mode": "rss"
+  },
+  {
+   "id": "berrechidnews-com",
+   "name": "برشيد نيوز berrechid news",
+   "lang": "ar",
+   "url": "https://berrechidnews.com/rss.xml",
+   "mode": "rss"
+  },
+  {
+   "id": "dakhlanews-com",
+   "name": "dakhlanews.com",
+   "lang": "ar",
+   "url": "https://dakhlanews.com/feed",
+   "mode": "rss"
+  },
+  {
+   "id": "actu-maroc-com",
+   "name": "Actu-Maroc",
+   "lang": "fr",
+   "url": "https://actu-maroc.com/feed",
+   "mode": "rss"
+  },
+  {
+   "id": "dakhlatv-com",
+   "name": "الداخلة تيفي",
+   "lang": "ar",
+   "url": "https://dakhlatv.com/feed",
+   "mode": "rss"
+  },
+  {
+   "id": "eljadidanews-com",
+   "name": "الجديدة نيوز",
+   "lang": "ar",
+   "url": "https://eljadidanews.com/feed",
+   "mode": "rss"
+  },
+  {
+   "id": "eljadidatoday-com",
+   "name": "eljadidatoday.com",
+   "lang": "ar",
+   "url": "https://eljadidatoday.com/feed",
+   "mode": "rss"
+  },
+  {
+   "id": "akhbarlyaoum-com",
+   "name": "akhbarlyaoum.com",
+   "lang": "ar",
+   "url": "https://news.google.com/rss/search?q=site%3Aakhbarlyaoum.com+when%3A7d&hl=ar&gl=MA&ceid=MA:ar",
+   "mode": "gnews"
+  },
+  {
+   "id": "ifninews-com",
+   "name": "افني نيوز",
+   "lang": "ar",
+   "url": "https://ifninews.com/feed",
+   "mode": "rss"
+  },
+  {
+   "id": "laracheinfo-com",
+   "name": "العرائش أنفو",
+   "lang": "ar",
+   "url": "https://laracheinfo.com/feed",
+   "mode": "rss"
+  },
+  {
+   "id": "larache24-net",
+   "name": "العرائش 24",
+   "lang": "ar",
+   "url": "https://larache24.net/?feed=rss2",
+   "mode": "rss"
+  },
+  {
+   "id": "larachenews-com",
+   "name": "العرائش نيوز",
+   "lang": "ar",
+   "url": "https://larachenews.com/feed",
+   "mode": "rss"
+  },
+  {
+   "id": "le12-ma",
+   "name": "Le12.ma",
+   "lang": "ar",
+   "url": "https://le12.ma/feed",
+   "mode": "rss"
+  },
+  {
+   "id": "agadirnews-com",
+   "name": "agadirnews.com",
+   "lang": "ar",
+   "url": "https://news.google.com/rss/search?q=site%3Aagadirnews.com+when%3A7d&hl=ar&gl=MA&ceid=MA:ar",
+   "mode": "gnews"
+  },
+  {
+   "id": "maroc-actu-com",
+   "name": "Maroc-Actu",
+   "lang": "fr",
+   "url": "https://maroc-actu.com/feed",
+   "mode": "rss"
+  },
+  {
+   "id": "marrakechpost-com",
+   "name": "مراكش بوست",
+   "lang": "ar",
+   "url": "https://marrakechpost.com/feed",
+   "mode": "rss"
+  },
+  {
+   "id": "agadirtoday-com",
+   "name": "AGADIR TODAY",
+   "lang": "ar",
+   "url": "https://agadirtoday.com/?feed=rss2",
+   "mode": "rss"
+  },
+  {
+   "id": "sahara24-net",
+   "name": "جريدة صحراء 24 جريدة إلكترونية شاملة",
+   "lang": "ar",
+   "url": "https://sahara24.net/feed",
+   "mode": "rss"
+  },
+  {
+   "id": "ouarzazateonline-com",
+   "name": "ورزازات أونلاين",
+   "lang": "ar",
+   "url": "https://ouarzazateonline.com/feed",
+   "mode": "rss"
+  },
+  {
+   "id": "rabattoday-com",
+   "name": "الرباط اليوم",
+   "lang": "ar",
+   "url": "https://rabattoday.com/feed",
+   "mode": "rss"
+  },
+  {
+   "id": "safitoday-com",
+   "name": "أسفي اليوم",
+   "lang": "ar",
+   "url": "https://safitoday.com/feed",
+   "mode": "rss"
+  },
+  {
+   "id": "tazapost-com",
+   "name": "Tazapost",
+   "lang": "en",
+   "url": "https://tazapost.com/feed",
+   "mode": "rss"
+  },
+  {
+   "id": "zagoranews-com",
+   "name": "زاكورة نيوز",
+   "lang": "ar",
+   "url": "https://zagoranews.com/feed",
+   "mode": "rss"
+  },
+  {
+   "id": "tetouanpost-com",
+   "name": "تطوان بوست",
+   "lang": "ar",
+   "url": "https://tetouanpost.com/feed",
+   "mode": "rss"
+  },
+  {
+   "id": "tinghirnews-com",
+   "name": "تنغير نيوز",
+   "lang": "ar",
+   "url": "https://tinghirnews.com/?feed=rss2",
+   "mode": "rss"
+  }
+ ]
+}
