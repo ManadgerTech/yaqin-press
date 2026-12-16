@@ -495,11 +495,14 @@ def main():
         _gs["updated"]=datetime.now(timezone.utc).isoformat()
         _gs["last_ok"]=ok_now; _gs["last_total"]=len(active); _gs["last_prev_ok"]=prev_ok
         _gs["last_articles"]=len(arts); _gs["last_target"]=target
+        _gs["last_elapsed_s"]=round(time.monotonic()-_run_start,1)
+        _gs["last_budget_hit"]=bool(_retry_state["budget_hit"])
+        _gs["last_budget_skipped"]=sum(1 for s in status.values() if s.get("error")==SKIP_BUDGET)
         if keep_prev:
             _why=[]
             if ok_now<300: _why.append("ok %d < 300"%ok_now)
             if prev_ok and ok_now<0.6*prev_ok: _why.append("ok %d < 60%% of previous %d"%(ok_now,prev_ok))
-            _holds.append({"at":_gs["updated"],"ok":ok_now,"total":len(active),"prev_ok":prev_ok,"articles":len(arts),"reason":"; ".join(_why) or "hold","published_to":target})
+            _holds.append({"at":_gs["updated"],"ok":ok_now,"total":len(active),"prev_ok":prev_ok,"articles":len(arts),"reason":"; ".join(_why) or "hold","published_to":target,"elapsed_s":_gs["last_elapsed_s"],"budget_skipped":_gs["last_budget_skipped"]})
             _gs["holds"]=_holds[-50:]
         _gs["last_hold"]=(_gs.get("holds") or [None])[-1]
         json.dump(_gs,open(_gp,"w"),ensure_ascii=False,separators=(",",":"))
