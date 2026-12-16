@@ -6,6 +6,7 @@ from email.utils import parsedate_to_datetime
 from datetime import datetime, timezone, timedelta
 UA="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120 Safari/537.36"
 KEEP_DAYS, MAX_ITEMS, PER_SRC = 3, 4000, 40
+NET_FLAP_THRESHOLD = 10   # a round with more network errors than this is a network flap: its parse errors say nothing about the feed, so they must not feed the quarantine counter (order of Main 2026-12-16 22:07Z)
 def strip(s):
     s=re.sub(r"<[^>]+>"," ",html.unescape(s or "")); return re.sub(r"\s+"," ",html.unescape(s)).strip()
 def local(t): return t.rsplit('}',1)[-1]
@@ -486,6 +487,8 @@ def main():
     json.dump({"updated":datetime.now(timezone.utc).isoformat(),"total":len(arts),"body":sum(1 for a in arts if a.get("body")),"sources":cov},open("data/coverage.json","w"),ensure_ascii=False,separators=(",",":"))
     json.dump({"updated":datetime.now(timezone.utc).isoformat(),"new":new,"sources":status,"articles":arts},
       open(target,"w"),ensure_ascii=False,separators=(",",":"))
+    _net_err=sum(1 for s in status.values() if s.get("error") and ("URLError" in str(s["error"]) or "TimeoutError" in str(s["error"])))
+    _network_flap=_net_err>NET_FLAP_THRESHOLD   # see NET_FLAP_THRESHOLD: a flap round must not park healthy feeds for 24h
     # guard status: a small record of every hold so we can see how often the guard held (order 2026-12-16 16:52Z)
     try:
         _gp="data/guard-status.json"
@@ -498,6 +501,7 @@ def main():
         _gs["last_elapsed_s"]=round(time.monotonic()-_run_start,1)
         _gs["last_budget_hit"]=bool(_retry_state["budget_hit"])
         _gs["last_budget_skipped"]=sum(1 for s in status.values() if s.get("error")==SKIP_BUDGET)
+        _gs["last_network_errors"]=_net_err; _gs["last_network_flap"]=_network_flap
         if keep_prev:
             _why=[]
             if ok_now<300: _why.append("ok %d < 300"%ok_now)
@@ -537,7 +541,7 @@ def main():
         e=str(s.get("error") or "")
         if s["ok"]:
             QUAR.pop(k,None); continue
-        if "ParseError" in e:
+        if "ParseError" in e and not _network_flap:
             q=QUAR.get(k) or {"fails":0}
             q["fails"]=int(q.get("fails",0))+1
             if q["fails"]>=3:
@@ -546,6 +550,9 @@ def main():
             QUAR[k]=q
     try: json.dump(QUAR,open("data/quarantine.json","w"),ensure_ascii=False,separators=(",",":"))
     except Exception as e: print("quarantine write failed:",e)
+    if _network_flap:
+        _pn=sum(1 for s in status.values() if not s.get("ok") and "ParseError" in str(s.get("error") or ""))
+        if _pn: print(f"quarantine: {_pn} parse failures not counted - network flap ({_net_err} network errors > {NET_FLAP_THRESHOLD})",flush=True)
     _skipped=[k for k,s in status.items() if s.get("error")==SKIP_BUDGET]
     try: json.dump(_skipped,open("data/budget_skipped.json","w"),ensure_ascii=False,separators=(",",":"))
     except Exception as e: print("budget-skip write failed:",e)
