@@ -51,7 +51,7 @@ def parse_feed(raw, src):
           "source":src["id"],"source_name":src["name"],"lang":src["lang"],
           "published":(d or datetime.now(timezone.utc)).isoformat(),"date_guessed":d is None})
     return out
-FETCH_TIMEOUT, SLOW_FETCH = 8, {"marrakechalaan-com": 25}   # this one feed answers in 8-11s every time, the rest are well under 8
+FETCH_TIMEOUT, SLOW_FETCH = 8, {}   # no source may wait more than 8s (order 2026-12-16 06:34Z)   # this one feed answers in 8-11s every time, the rest are well under 8
 FEED_ACCEPT="application/rss+xml, application/atom+xml, application/xml;q=0.9, text/xml;q=0.8, */*;q=0.5"
 def feed_headers(src,accept=None):
     h={"User-Agent":UA,"Accept":accept or FEED_ACCEPT,
@@ -142,7 +142,7 @@ def page_info(url):
     try:
         url=urllib.parse.quote(url,safe=":/?&=%#~+@,;!$*()'[]")
         req=urllib.request.Request(url,headers={"User-Agent":BUA,"Accept":"text/html","Accept-Language":"ar,fr;q=0.8,en;q=0.6"})
-        with urllib.request.urlopen(req,timeout=20) as r: h=r.read(900000).decode("utf-8","ignore")
+        with urllib.request.urlopen(req,timeout=8) as r: h=r.read(900000).decode("utf-8","ignore")
     except urllib.error.HTTPError as e: return "ERR:%d"%e.code
     except Exception as e: return "ERR:"+type(e).__name__
     img=None
@@ -169,12 +169,17 @@ def apply_info(a,info):
             a["body"]=True
     return True
 def needs(a): return (not a.get("image") and not a.get("img_checked")) or not a.get("body_checked")
-def enrich(arts,cap=1200,gcap=700):
+def enrich(arts,cap=800,gcap=400):
     import gdec
+    _t0=time.monotonic(); ENRICH_BUDGET=300   # full text is nice, publishing on time is not optional
     arts=sorted(arts,key=lambda a:a["published"],reverse=True)  # newest first = first screens
     todo=[a for a in arts if "news.google.com" not in a["url"] and needs(a)][:cap]
+    def _pi(u):
+        if time.monotonic()-_t0 > ENRICH_BUDGET: return None
+        return page_info(u)
     with cf.ThreadPoolExecutor(16) as ex:
-        for a,info in zip(todo,ex.map(lambda a:page_info(a["url"]),todo)): apply_info(a,info)
+        for a,info in zip(todo,ex.map(_pi,todo)):
+            if info is not None: apply_info(a,info)
     gt=[a for a in arts if "news.google.com" in a["url"] and needs(a)][:gcap]
     stop={"n":0}
     def g(a):
