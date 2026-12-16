@@ -452,7 +452,7 @@ def main():
         if prev_updated is not None and prev_updated.tzinfo is None: prev_updated=prev_updated.replace(tzinfo=timezone.utc)
         age_s=(datetime.now(timezone.utc)-prev_updated).total_seconds() if prev_updated else 0
         if prev_updated is not None and age_s > 2400:
-            if prev_n and len(arts) >= 0.9*prev_n and ok_now >= 150:
+            if prev_n and len(arts) >= 0.9*prev_n and ok_now >= 300 and ok_now >= 0.9*(prev_ok or 0):
                 target="data/articles.json"
                 print(f"FAILOVER: live dataset was {int(age_s/60)} min old and this round holds {len(arts)}/{prev_n} articles; publishing instead of holding",flush=True)
             else:
