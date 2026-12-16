@@ -391,7 +391,7 @@ def main():
     direct=sorted(direct,key=lambda s:0 if s["id"] in _first else 1)   # feeds skipped on the last budget go first
     gn=[s for s in active if s.get("mode")=="gnews"]
     res={}
-    with cf.ThreadPoolExecutor(4) as ex:          # direct feeds: 4 workers (A/B test ordered 2026-12-16 16:52Z), small stagger kept
+    with cf.ThreadPoolExecutor(6) as ex:          # direct feeds: 6 workers, small stagger (403 rate-limit fix 2026-12-16); back from the 4-worker A/B (2026-12-16 18:45Z): the URLError wall hit 4 workers too
         for r in ex.map(get_direct,direct): res[r[0]["id"]]=r
     with cf.ThreadPoolExecutor(2) as ex:
         for r in ex.map(get_retry,gn): res[r[0]["id"]]=r
