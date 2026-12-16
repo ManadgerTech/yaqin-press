@@ -421,10 +421,12 @@ def main():
             c["errors"][k]=c["errors"].get(k,0)+1
     ok_now=sum(1 for s in status.values() if s.get("ok"))
     prev_ok=None
+    prev_n=None
     try:
         if os.path.exists("data/articles.json"):
             with open("data/articles.json",encoding="utf-8") as _pf: _prev=json.load(_pf)
             prev_ok=sum(1 for s in _prev.get("sources",{}).values() if s.get("ok"))
+            prev_n=len(_prev.get("articles") or [])
     except Exception as e: print("previous dataset unreadable:",e)
     keep_prev = prev_ok is not None and (ok_now < 300 or (prev_ok > 0 and ok_now < 0.6*prev_ok))
     target = "data/articles.partial.json" if keep_prev else "data/articles.json"
@@ -435,9 +437,12 @@ def main():
         except Exception: pass
         if prev_updated is not None and prev_updated.tzinfo is None: prev_updated=prev_updated.replace(tzinfo=timezone.utc)
         age_s=(datetime.now(timezone.utc)-prev_updated).total_seconds() if prev_updated else 0
-        if prev_updated is not None and age_s > 2400 and ok_now >= 150:
-            target="data/articles.json"
-            print(f"FAILOVER: live dataset was {int(age_s/60)} min old; publishing this round's {ok_now}/{len(srcs)} dataset instead of holding",flush=True)
+        if prev_updated is not None and age_s > 2400:
+            if prev_n and len(arts) >= 0.9*prev_n and ok_now >= 150:
+                target="data/articles.json"
+                print(f"FAILOVER: live dataset was {int(age_s/60)} min old and this round holds {len(arts)}/{prev_n} articles; publishing instead of holding",flush=True)
+            else:
+                print(f"FAILOVER SKIPPED: live dataset {int(age_s/60)} min old but this round holds only {len(arts)} articles vs {prev_n} live; keeping the fuller dataset",flush=True)
     json.dump({"updated":datetime.now(timezone.utc).isoformat(),"total":len(arts),"body":sum(1 for a in arts if a.get("body")),"sources":cov},open("data/coverage.json","w"),ensure_ascii=False,separators=(",",":"))
     json.dump({"updated":datetime.now(timezone.utc).isoformat(),"new":new,"sources":status,"articles":arts},
       open(target,"w"),ensure_ascii=False,separators=(",",":"))
