@@ -52,13 +52,10 @@ def parse_feed(raw, src):
           "published":(d or datetime.now(timezone.utc)).isoformat(),"date_guessed":d is None})
     return out
 FETCH_TIMEOUT, SLOW_FETCH = 8, {"marrakechalaan-com": 25}   # this one feed answers in 8-11s every time, the rest are well under 8
-FEED_ACCEPT="application/rss+xml,application/atom+xml;q=0.9,application/xml;q=0.9,text/xml;q=0.9,text/html;q=0.8,*/*;q=0.7"
+FEED_ACCEPT="application/rss+xml, application/atom+xml, application/xml;q=0.9, text/xml;q=0.8, */*;q=0.5"
 def feed_headers(src,accept=None):
     h={"User-Agent":UA,"Accept":accept or FEED_ACCEPT,
        "Accept-Language":"ar,fr;q=0.9,en;q=0.8","Accept-Encoding":"identity"}
-    try:
-        u=urllib.parse.urlsplit(src.get("url",""));  h["Referer"]=u.scheme+"://"+u.netloc+"/"
-    except Exception: pass
     return h
 def get(src):
     for a in range(2):
