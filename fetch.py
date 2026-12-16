@@ -82,6 +82,17 @@ def get(src):
                         print(f"403 retry ok {src['id']}",flush=True); return src,parse_feed(r.read(),src),None
                 except Exception as e3:
                     err=f"{type(e3).__name__}: {e3}"; note_conn_fail(src, err)
+            elif "ParseError" in str(e):
+                # a slow host that gets cut off looks exactly like a broken feed: one retry with more time, and log what came back
+                raw=b""
+                try:
+                    with urllib.request.urlopen(urllib.request.Request(src["url"],headers=feed_headers(src)),timeout=12) as r:
+                        raw=r.read()
+                    print(f"parse retry ok {src['id']}",flush=True); return src,parse_feed(raw,src),None
+                except Exception as e4:
+                    err=f"{type(e4).__name__}: {e4}"; note_conn_fail(src, err)
+                    snip=raw[:200].decode("utf-8","ignore").replace("\n"," ").replace("\r"," ")
+                    print(f"parse retry fail {src['id']} payload: {snip}",flush=True)
             time.sleep(1)
     return src,[],err
 import urllib.parse, urllib.error
@@ -359,11 +370,25 @@ def main():
     _run_start = time.monotonic(); _fetch_start = _run_start   # the breaker window counts from the start of the fetch phase
     import os; os.makedirs("data",exist_ok=True)
     srcs=json.load(open("sources.json"))["sources"]
+    try: QUAR=json.load(open("data/quarantine.json"))
+    except Exception: QUAR={}
+    try: BUDGET_FIRST=json.load(open("data/budget_skipped.json"))
+    except Exception: BUDGET_FIRST=[]
+    _nowq=datetime.now(timezone.utc)
+    def _quarantined(sid):
+        q=QUAR.get(sid)
+        if not q: return False
+        try: return datetime.fromisoformat(str(q.get("until","")))>_nowq
+        except Exception: return False
+    active=[s for s in srcs if not _quarantined(s["id"])]
+    if len(active)!=len(srcs): print(f"quarantine: {len(srcs)-len(active)} feeds held out of this round",flush=True)
+    _first=set(BUDGET_FIRST)
     try: old={a["id"]:a for a in json.load(open("data/articles.json"))["articles"]}
     except Exception: old={}
     status={}; new=0
-    direct=[s for s in srcs if s.get("mode")!="gnews"]
-    gn=[s for s in srcs if s.get("mode")=="gnews"]
+    direct=[s for s in active if s.get("mode")!="gnews"]
+    direct=sorted(direct,key=lambda s:0 if s["id"] in _first else 1)   # feeds skipped on the last budget go first
+    gn=[s for s in active if s.get("mode")=="gnews"]
     res={}
     with cf.ThreadPoolExecutor(6) as ex:          # direct feeds: 6 workers, small stagger (403 rate-limit fix 2026-12-16)
         for r in ex.map(get_direct,direct): res[r[0]["id"]]=r
@@ -461,7 +486,7 @@ def main():
     json.dump({"updated":datetime.now(timezone.utc).isoformat(),"new":new,"sources":status,"articles":arts},
       open(target,"w"),ensure_ascii=False,separators=(",",":"))
     if keep_prev:
-        print(f"GUARD: kept the previous dataset - this run has {ok_now}/{len(srcs)} ok sources, previous had {prev_ok}; wrote {target} instead of data/articles.json", flush=True)
+        print(f"GUARD: kept the previous dataset - this run has {ok_now}/{len(active)} ok sources, previous had {prev_ok}; wrote {target} instead of data/articles.json", flush=True)
     import os as _os2
     if not _os2.environ.get("SKIP_INDEX"):
         try:
@@ -470,7 +495,7 @@ def main():
         try:
             import embed_check; print("embed",embed_check.build("data"))
         except Exception as e: print("embed check failed:",e)
-    ok=sum(s["ok"] for s in status.values()); print(f"sources ok {ok}/{len(srcs)}, articles {len(arts)}, new {new}")
+    ok=sum(s["ok"] for s in status.values()); print(f"sources ok {ok}/{len(active)}, articles {len(arts)}, new {new}")
     if _breaker["fired"]:
         skipped=sum(1 for s in status.values() if s.get("error")==SKIP_ERR)
         print(f"circuit breaker: {_breaker['count']} distinct hosts failing within a rolling {BREAKER_WINDOW}s (tripped at {_breaker['elapsed']:.0f}s) - fetching stopped, {skipped} feeds not fetched, {_breaker['retries_skipped']} retries skipped", flush=True)
@@ -486,6 +511,23 @@ def main():
         print(f"retry cap reached: {_retry_state['used']} retries used, {_retry_state['skipped_cap']} feeds went unretried", flush=True)
     for k,s in status.items():
         if not s["ok"]: print("FAIL",k,s["error"])
+    for k,s in status.items():
+        e=str(s.get("error") or "")
+        if s["ok"]:
+            QUAR.pop(k,None); continue
+        if "ParseError" in e:
+            q=QUAR.get(k) or {"fails":0}
+            q["fails"]=int(q.get("fails",0))+1
+            if q["fails"]>=3:
+                q["until"]=(datetime.now(timezone.utc)+timedelta(hours=24)).isoformat(); q["fails"]=0
+                print(f"quarantine: {k} parked for 24h after 3 parse failures",flush=True)
+            QUAR[k]=q
+    try: json.dump(QUAR,open("data/quarantine.json","w"),ensure_ascii=False,separators=(",",":"))
+    except Exception as e: print("quarantine write failed:",e)
+    _skipped=[k for k,s in status.items() if s.get("error")==SKIP_BUDGET]
+    try: json.dump(_skipped,open("data/budget_skipped.json","w"),ensure_ascii=False,separators=(",",":"))
+    except Exception as e: print("budget-skip write failed:",e)
+    if _skipped: print(f"budget skipped {len(_skipped)} feeds; they go first next round",flush=True)
     if keep_prev:
         print(f"GUARD compare: data/articles.json keeps {prev_ok} ok sources, {target} holds {ok_now} ok sources", flush=True)
     if ok==0 and not _breaker["fired"]: sys.exit(1)   # a tripped breaker still commits what it has; a silent zero does not
