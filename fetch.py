@@ -60,6 +60,7 @@ def feed_headers(src,accept=None):
 def get(src):
     for a in range(2):
         if a and stop_fetching(): break             # the network is gone: do not spend a second attempt
+        time.sleep(0.15)                            # stagger: 400 feeds from one IP otherwise look like a burst
         req=urllib.request.Request(src["url"],headers=feed_headers(src))
         try:
             with urllib.request.urlopen(req,timeout=SLOW_FETCH.get(src["id"],FETCH_TIMEOUT)) as r: return src,parse_feed(r.read(),src),None
@@ -73,6 +74,14 @@ def get(src):
                         print(f"415 retry ok {src['id']}",flush=True); return src,parse_feed(r.read(),src),None
                 except Exception as e2:
                     err=f"{type(e2).__name__}: {e2}"; note_conn_fail(src, err)
+            elif "403" in str(e):
+                # a 403 here is usually rate limiting, not a permanent refusal: one polite retry after 2s
+                try:
+                    time.sleep(2)
+                    with urllib.request.urlopen(urllib.request.Request(src["url"],headers=feed_headers(src)),timeout=SLOW_FETCH.get(src["id"],FETCH_TIMEOUT)) as r:
+                        print(f"403 retry ok {src['id']}",flush=True); return src,parse_feed(r.read(),src),None
+                except Exception as e3:
+                    err=f"{type(e3).__name__}: {e3}"; note_conn_fail(src, err)
             time.sleep(1)
     return src,[],err
 import urllib.parse, urllib.error
@@ -351,7 +360,7 @@ def main():
     direct=[s for s in srcs if s.get("mode")!="gnews"]
     gn=[s for s in srcs if s.get("mode")=="gnews"]
     res={}
-    with cf.ThreadPoolExecutor(8) as ex:          # direct feeds, unchanged
+    with cf.ThreadPoolExecutor(6) as ex:          # direct feeds: 6 workers, small stagger (403 rate-limit fix 2026-12-16)
         for r in ex.map(get_direct,direct): res[r[0]["id"]]=r
     with cf.ThreadPoolExecutor(2) as ex:
         for r in ex.map(get_retry,gn): res[r[0]["id"]]=r
@@ -421,12 +430,10 @@ def main():
             c["errors"][k]=c["errors"].get(k,0)+1
     ok_now=sum(1 for s in status.values() if s.get("ok"))
     prev_ok=None
-    prev_n=None
     try:
         if os.path.exists("data/articles.json"):
             with open("data/articles.json",encoding="utf-8") as _pf: _prev=json.load(_pf)
             prev_ok=sum(1 for s in _prev.get("sources",{}).values() if s.get("ok"))
-            prev_n=len(_prev.get("articles") or [])
     except Exception as e: print("previous dataset unreadable:",e)
     keep_prev = prev_ok is not None and (ok_now < 300 or (prev_ok > 0 and ok_now < 0.6*prev_ok))
     target = "data/articles.partial.json" if keep_prev else "data/articles.json"
@@ -437,12 +444,9 @@ def main():
         except Exception: pass
         if prev_updated is not None and prev_updated.tzinfo is None: prev_updated=prev_updated.replace(tzinfo=timezone.utc)
         age_s=(datetime.now(timezone.utc)-prev_updated).total_seconds() if prev_updated else 0
-        if prev_updated is not None and age_s > 2400:
-            if prev_n and len(arts) >= 0.9*prev_n and ok_now >= 150:
-                target="data/articles.json"
-                print(f"FAILOVER: live dataset was {int(age_s/60)} min old and this round holds {len(arts)}/{prev_n} articles; publishing instead of holding",flush=True)
-            else:
-                print(f"FAILOVER SKIPPED: live dataset {int(age_s/60)} min old but this round holds only {len(arts)} articles vs {prev_n} live; keeping the fuller dataset",flush=True)
+        if prev_updated is not None and age_s > 2400 and ok_now >= 150:
+            target="data/articles.json"
+            print(f"FAILOVER: live dataset was {int(age_s/60)} min old; publishing this round's {ok_now}/{len(srcs)} dataset instead of holding",flush=True)
     json.dump({"updated":datetime.now(timezone.utc).isoformat(),"total":len(arts),"body":sum(1 for a in arts if a.get("body")),"sources":cov},open("data/coverage.json","w"),ensure_ascii=False,separators=(",",":"))
     json.dump({"updated":datetime.now(timezone.utc).isoformat(),"new":new,"sources":status,"articles":arts},
       open(target,"w"),ensure_ascii=False,separators=(",",":"))
