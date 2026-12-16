@@ -50,13 +50,31 @@ def parse_feed(raw, src):
           "published":(d or datetime.now(timezone.utc)).isoformat(),"date_guessed":d is None})
     return out
 FETCH_TIMEOUT, SLOW_FETCH = 8, {"marrakechalaan-com": 25}   # this one feed answers in 8-11s every time, the rest are well under 8
+FEED_ACCEPT="application/rss+xml,application/atom+xml;q=0.9,application/xml;q=0.9,text/xml;q=0.9,text/html;q=0.8,*/*;q=0.7"
+def feed_headers(src,accept=None):
+    h={"User-Agent":UA,"Accept":accept or FEED_ACCEPT,
+       "Accept-Language":"ar,fr;q=0.9,en;q=0.8","Accept-Encoding":"identity"}
+    try:
+        u=urllib.parse.urlsplit(src.get("url",""));  h["Referer"]=u.scheme+"://"+u.netloc+"/"
+    except Exception: pass
+    return h
 def get(src):
-    req=urllib.request.Request(src["url"],headers={"User-Agent":UA,"Accept":"application/rss+xml,application/xml,text/xml,*/*"})
     for a in range(2):
         if a and stop_fetching(): break             # the network is gone: do not spend a second attempt
+        req=urllib.request.Request(src["url"],headers=feed_headers(src))
         try:
             with urllib.request.urlopen(req,timeout=SLOW_FETCH.get(src["id"],FETCH_TIMEOUT)) as r: return src,parse_feed(r.read(),src),None
-        except Exception as e: err=f"{type(e).__name__}: {e}"; note_conn_fail(src, err); time.sleep(1)
+        except Exception as e:
+            err=f"{type(e).__name__}: {e}"; note_conn_fail(src, err)
+            if "415" in str(e):
+                # some hosts reject the feed Accept header: retry the same URL once with a plain Accept
+                try:
+                    req2=urllib.request.Request(src["url"],headers=feed_headers(src,"*/*"))
+                    with urllib.request.urlopen(req2,timeout=SLOW_FETCH.get(src["id"],FETCH_TIMEOUT)) as r:
+                        print(f"415 retry ok {src['id']}",flush=True); return src,parse_feed(r.read(),src),None
+                except Exception as e2:
+                    err=f"{type(e2).__name__}: {e2}"; note_conn_fail(src, err)
+            time.sleep(1)
     return src,[],err
 import urllib.parse, urllib.error
 BUA="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120 Safari/537.36"
@@ -398,6 +416,16 @@ def main():
     except Exception as e: print("previous dataset unreadable:",e)
     keep_prev = prev_ok is not None and (ok_now < 300 or (prev_ok > 0 and ok_now < 0.6*prev_ok))
     target = "data/articles.partial.json" if keep_prev else "data/articles.json"
+    # failover: a thin fresh round beats a stale live dataset (order of 2026-12-16 01:42Z)
+    if keep_prev:
+        prev_updated=None
+        try: prev_updated=datetime.fromisoformat(str(_prev.get("updated")))
+        except Exception: pass
+        if prev_updated is not None and prev_updated.tzinfo is None: prev_updated=prev_updated.replace(tzinfo=timezone.utc)
+        age_s=(datetime.now(timezone.utc)-prev_updated).total_seconds() if prev_updated else 0
+        if prev_updated is not None and age_s > 2400 and ok_now >= 150:
+            target="data/articles.json"
+            print(f"FAILOVER: live dataset was {int(age_s/60)} min old; publishing this round's {ok_now}/{len(srcs)} dataset instead of holding",flush=True)
     json.dump({"updated":datetime.now(timezone.utc).isoformat(),"total":len(arts),"body":sum(1 for a in arts if a.get("body")),"sources":cov},open("data/coverage.json","w"),ensure_ascii=False,separators=(",",":"))
     json.dump({"updated":datetime.now(timezone.utc).isoformat(),"new":new,"sources":status,"articles":arts},
       open(target,"w"),ensure_ascii=False,separators=(",",":"))
