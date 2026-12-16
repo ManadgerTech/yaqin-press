@@ -36,7 +36,9 @@ def parse_feed(raw, src):
         if not img:
             m=re.search(r'<img[^>]+src=["\']([^"\']+)',html.unescape(body)); img=m.group(1) if m else None
         link=(f.get("link") or "").strip(); title=strip(f.get("title"))
+        if link.startswith("//"): link="https:"+link
         if not link or not title: continue
+        if not re.match(r"^https?://",link,re.I): continue   # only http(s) links ever reach the feed
         d=parse_date(f.get("pubDate") or f.get("published") or f.get("updated") or f.get("date"))
         if src.get("mode")=="gnews":
             title=re.sub(r"\s+-\s+[^-]{2,60}$","",title); body=""
@@ -377,7 +379,9 @@ def main():
     try: GR=json.load(open("gnews_real.json"))   # Google News links decoded in a real browser (Google rate-limits the server)
     except Exception: GR={}
     for a in old.values():
-        if GR.get(a["id"]) and not a.get("real"): a["real"]=GR[a["id"]]
+        if GR.get(a["id"]) and not a.get("real"):
+            _r=str(GR[a["id"]]).strip()
+            if re.match(r"^https?://",_r,re.I): a["real"]=_r
     try: BB=json.load(open("browser_bodies.json"))   # full text fetched with a real browser for sites that block servers (Cloudflare)
     except Exception: BB={}
     for a in old.values():
@@ -395,7 +399,18 @@ def main():
     fallback_images(list(old.values()),srcs)
     cut=datetime.now(timezone.utc)-timedelta(days=KEEP_DAYS)
     arts=[a for a in old.values() if datetime.fromisoformat(a["published"])>=cut]
-    arts.sort(key=lambda a:a["published"],reverse=True); arts=arts[:MAX_ITEMS]
+    arts.sort(key=lambda a:a["published"],reverse=True)
+    seen_u=set(); seen_t=set(); ded=[]                     # one per URL, one per identical title per day
+    for a in arts:
+        u=(a.get("url") or "").split("#")[0].strip()
+        t=(a.get("title") or "").strip()
+        d=(a.get("published") or "")[:10]
+        if u and u in seen_u: continue
+        if t and (t,d) in seen_t: continue
+        if u: seen_u.add(u)
+        if t: seen_t.add((t,d))
+        ded.append(a)
+    arts=ded[:MAX_ITEMS]
     keep={a["id"]+".json" for a in arts}
     if os.path.isdir(".cache/b"):
         for fn in os.listdir(".cache/b"):

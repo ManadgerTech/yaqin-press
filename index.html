@@ -189,8 +189,8 @@ let lastY=0;
 async function showReader(id,full){const a=D&&D.articles.find(x=>x.id===id);if(!a){location.hash="";return}
  const t=T[L],dir=a.lang==="ar"?"rtl":"ltr";
  ["grid","more","langf"].forEach(i=>$(i).hidden=true);document.querySelector(".meta").hidden=true;
- const R=$("reader");R.hidden=false;document.title=a.title+" - يقين الصحفي";const lk0=esc(a.real||a.url);
- const link=esc(a.real||a.url);
+ const R=$("reader");R.hidden=false;document.title=a.title+" - يقين الصحفي";
+ const _raw=String(a.real||a.url||"");const link=/^https?:\/\//i.test(_raw)?esc(_raw):"#";   // http(s) only: never build a javascript: href
  R.innerHTML=`<button class="back" id="bk">${t.back}</button><article class="rcard"><div class="rimg">${imgBox(a,"")}</div><div class="rbody" dir="${dir}"><div class="rmeta"><span>${ago(a.published)}</span><b class="sn">${esc(a.source_name||"")}</b></div><h1 dir="auto">${esc(a.title)}</h1><div class="rsh"><button class="sb wa" data-sh="wa" data-id="${a.id}">${t.wa}</button><button class="sb" data-sh="cp" data-id="${a.id}">${t.cp}</button></div><div id="rt"></div></div></article>`;
  $("bk").onclick=()=>{location.hash=full?"#/a/"+id:""};
  window.scrollTo(0,0);
