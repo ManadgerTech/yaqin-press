@@ -82,7 +82,7 @@ def get(src):
                         print(f"403 retry ok {src['id']}",flush=True); return src,parse_feed(r.read(),src),None
                 except Exception as e3:
                     err=f"{type(e3).__name__}: {e3}"; note_conn_fail(src, err)
-            elif "ParseError" in str(e):
+            elif type(e).__name__ in ("ParseError","XMLParseError") or "ParseError" in str(e):
                 # a slow host that gets cut off looks exactly like a broken feed: one retry with more time, and log what came back
                 raw=b""
                 try:
@@ -329,6 +329,7 @@ def retryable(err):
     e = str(err or "")
     if not e: return False
     if "SSL" in e or "CERTIFICATE" in e: return False    # a broken certificate will not fix itself in 25 seconds
+    if any(x in e for x in BREAKER_IGNORE): return False  # no route will not heal in 25s either: next round, not this one
     return "429" in e or "415" in e or "URLError" in e or "TimeoutError" in e or "timed out" in e
 def take_retry(src, err, wait=25):
     if _breaker["fired"]:                             # breaker fired: the retry queue is skipped entirely
