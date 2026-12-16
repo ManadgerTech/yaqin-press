@@ -391,7 +391,7 @@ def main():
     direct=sorted(direct,key=lambda s:0 if s["id"] in _first else 1)   # feeds skipped on the last budget go first
     gn=[s for s in active if s.get("mode")=="gnews"]
     res={}
-    with cf.ThreadPoolExecutor(6) as ex:          # direct feeds: 6 workers, small stagger (403 rate-limit fix 2026-12-16)
+    with cf.ThreadPoolExecutor(4) as ex:          # direct feeds: 4 workers (A/B test ordered 2026-12-16 16:52Z), small stagger kept
         for r in ex.map(get_direct,direct): res[r[0]["id"]]=r
     with cf.ThreadPoolExecutor(2) as ex:
         for r in ex.map(get_retry,gn): res[r[0]["id"]]=r
@@ -486,6 +486,24 @@ def main():
     json.dump({"updated":datetime.now(timezone.utc).isoformat(),"total":len(arts),"body":sum(1 for a in arts if a.get("body")),"sources":cov},open("data/coverage.json","w"),ensure_ascii=False,separators=(",",":"))
     json.dump({"updated":datetime.now(timezone.utc).isoformat(),"new":new,"sources":status,"articles":arts},
       open(target,"w"),ensure_ascii=False,separators=(",",":"))
+    # guard status: a small record of every hold so we can see how often the guard held (order 2026-12-16 16:52Z)
+    try:
+        _gp="data/guard-status.json"
+        try: _gs=json.load(open(_gp))
+        except Exception: _gs={"holds":[]}
+        _holds=_gs.get("holds") or []
+        _gs["updated"]=datetime.now(timezone.utc).isoformat()
+        _gs["last_ok"]=ok_now; _gs["last_total"]=len(active); _gs["last_prev_ok"]=prev_ok
+        _gs["last_articles"]=len(arts); _gs["last_target"]=target
+        if keep_prev:
+            _why=[]
+            if ok_now<300: _why.append("ok %d < 300"%ok_now)
+            if prev_ok and ok_now<0.6*prev_ok: _why.append("ok %d < 60%% of previous %d"%(ok_now,prev_ok))
+            _holds.append({"at":_gs["updated"],"ok":ok_now,"total":len(active),"prev_ok":prev_ok,"articles":len(arts),"reason":"; ".join(_why) or "hold","published_to":target})
+            _gs["holds"]=_holds[-50:]
+        _gs["last_hold"]=(_gs.get("holds") or [None])[-1]
+        json.dump(_gs,open(_gp,"w"),ensure_ascii=False,separators=(",",":"))
+    except Exception as e: print("guard-status write failed:",e)
     if keep_prev:
         print(f"GUARD: kept the previous dataset - this run has {ok_now}/{len(active)} ok sources, previous had {prev_ok}; wrote {target} instead of data/articles.json", flush=True)
     import os as _os2
