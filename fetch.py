@@ -279,7 +279,7 @@ _conn_hosts = {}                                     # host -> last failure time
 _415 = {"n": 0, "hosts": {}, "seen": set()}
 _415_lock = threading.Lock()
 _fetch_start = 0.0
-NET_PASS_CAP = 150                                  # whole sequential retry pass for network-only failures (order of Main 2026-12-17 03:37Z)
+NET_PASS_CAP = 600                                  # whole sequential retry pass for network-only failures (order of Main 2026-12-17 03:37Z, raised from 150 at 03:38Z: 150s only reached ~16 sources)
 def _net_only(err):
     # a source that failed because the runner lost the network, not because the source answered badly
     e = str(err or "")
@@ -383,6 +383,8 @@ def main():
     except Exception: QUAR={}
     try: BUDGET_FIRST=json.load(open("data/budget_skipped.json"))
     except Exception: BUDGET_FIRST=[]
+    try: NETFAILS=json.load(open("data/net-fails.json"))   # how many rounds each source has failed with a network error: the retry pass goes where recovery is likeliest
+    except Exception: NETFAILS={}
     _nowq=datetime.now(timezone.utc)
     def _quarantined(sid):
         q=QUAR.get(sid)
@@ -404,20 +406,23 @@ def main():
     with cf.ThreadPoolExecutor(2) as ex:
         for r in ex.map(get_retry,gn): res[r[0]["id"]]=r
     # network-only retry pass (order of Main 2026-12-17 03:37Z): one retry per source, sequential - parallelism is what takes sites down.
-    # One jittered wait at the start of the pass, not before every source: with a 150s cap a 20-30s wait per source would allow five
-    # retries in a storm of a hundred, which cannot bring a stormed round back above 300.
-    _netpass={"candidates":0,"retried":0,"recovered":0,"capped":False}
+    # One jittered wait at the start of the pass, not before every source: a 20-30s wait per source would eat the whole cap in waiting.
+    # The queue is ordered by how many rounds each source has failed with a network error, so the time goes where recovery is likeliest.
+    _netpass={"candidates":0,"retried":0,"recovered":0,"capped":False,"stopped":""}
     _cand=[s for s in active if s["id"] in res and _net_only(res[s["id"]][2])]
+    _cand.sort(key=lambda s:(-int(NETFAILS.get(s["id"],0) or 0), s["id"]))   # most-persistent failures first (order of Main 2026-12-17 03:38Z)
     _netpass["candidates"]=len(_cand)
     if _cand:
         _pt0=time.monotonic()
         time.sleep(random.uniform(20,30))
         for s in _cand:
-            if time.monotonic()-_pt0 >= NET_PASS_CAP or stop_fetching():
-                _netpass["capped"]=True; break
+            if time.monotonic()-_pt0 >= NET_PASS_CAP:
+                _netpass["capped"]=True; _netpass["stopped"]="cap"; break
+            if stop_fetching():
+                _netpass["capped"]=True; _netpass["stopped"]=("breaker" if _breaker["fired"] else "budget"); break
             r=get(s); _netpass["retried"]+=1
             if r[2] is None: res[s["id"]]=r; _netpass["recovered"]+=1
-        print(f"network retry pass: {_netpass['candidates']} network-only failures, retried {_netpass['retried']}, recovered {_netpass['recovered']}"+(", stopped at the %ds cap"%NET_PASS_CAP if _netpass["capped"] else ""), flush=True)
+        print(f"network retry pass: {_netpass['candidates']} network-only failures, retried {_netpass['retried']}, recovered {_netpass['recovered']}"+(", stopped at the %ds cap"%NET_PASS_CAP if _netpass["stopped"]=="cap" else (", stopped early: "+_netpass["stopped"] if _netpass["stopped"] else "")), flush=True)
     for src,items,err in [res[s["id"]] for s in srcs if s["id"] in res]:
         items=items[:PER_SRC]
         status[src["id"]]={"name":src["name"],"ok":err is None,"count":len(items),"error":err}
@@ -525,6 +530,7 @@ def main():
         _gs["last_budget_skipped"]=sum(1 for s in status.values() if s.get("error")==SKIP_BUDGET)
         _gs["last_network_errors"]=_net_err; _gs["last_network_flap"]=_network_flap
         _gs["last_net_pass"]=_netpass
+        _gs["net_fail_top"]=sorted(((k,v) for k,v in NETFAILS.items()), key=lambda kv:-kv[1])[:5]
         if keep_prev:
             _why=[]
             if ok_now<300: _why.append("ok %d < 300"%ok_now)
@@ -573,6 +579,11 @@ def main():
             QUAR[k]=q
     try: json.dump(QUAR,open("data/quarantine.json","w"),ensure_ascii=False,separators=(",",":"))
     except Exception as e: print("quarantine write failed:",e)
+    for k,s in status.items():
+        if s.get("ok"): NETFAILS.pop(k,None)
+        elif _net_only(s.get("error")): NETFAILS[k]=int(NETFAILS.get(k,0) or 0)+1
+    try: json.dump(NETFAILS,open("data/net-fails.json","w"),ensure_ascii=False,separators=(",",":"))
+    except Exception as e: print("net-fails write failed:",e)
     if _network_flap:
         _pn=sum(1 for s in status.values() if not s.get("ok") and "ParseError" in str(s.get("error") or ""))
         if _pn: print(f"quarantine: {_pn} parse failures not counted - network flap ({_net_err} network errors > {NET_FLAP_THRESHOLD})",flush=True)
