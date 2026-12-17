@@ -672,6 +672,12 @@ def main():
         _gs["net_fail_top"]=sorted(((k,v) for k,v in NETFAILS.items()), key=lambda kv:-kv[1])[:5]
         _gs["last_http_wall"]={"503":_w503,"429":_w429,"403":_w403}
         _gs["last_dns"]=_DNS_RESULT   # Main 2026-12-17 17:44Z: resolver answer at the moment of failure, and whether the failures clustered
+        if _DNS_RESULT.get("samples") or _DNS_RESULT.get("during"):
+            _dh=_gs.get("dns_history") or []   # keep the last 10 rounds that had network failures: the next round used to overwrite the evidence within minutes
+            _dh.append({"at":_gs["updated"],"verdict":_DNS_RESULT.get("verdict"),"resolved":_DNS_RESULT.get("resolved"),"failed":_DNS_RESULT.get("failed"),
+                        "distinct_addrs":_DNS_RESULT.get("distinct_addrs"),"shared_addrs":_DNS_RESULT.get("shared_addrs"),"net_fail_hosts":_DNS_RESULT.get("net_fail_hosts"),
+                        "samples":[{k:v for k,v in x.items() if k in ("host","ok","ms","addr","err")} for x in (_DNS_RESULT.get("samples") or [])]})
+            _gs["dns_history"]=_dh[-10:]
         _wall=_gs.get("http_wall_history") or []
         _wall.append({"at":_gs["updated"],"n503":len(_w503),"n429":len(_w429),"n403":len(_w403),"ids503":_w503,"ids429":_w429,"ids403":_w403})
         _gs["http_wall_history"]=_wall[-20:]   # rolling 20 rounds: is the same set of domains repeating?
