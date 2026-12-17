@@ -280,10 +280,13 @@ _415 = {"n": 0, "hosts": {}, "seen": set()}
 _415_lock = threading.Lock()
 _fetch_start = 0.0
 NET_PASS_CAP = 600                                  # whole sequential retry pass for network-only failures (order of Main 2026-12-17 03:37Z, raised from 150 at 03:38Z: 150s only reached ~16 sources)
+NET_PASS_MIN_BUDGET = 90                            # never start the pass with less than this left in the fetch budget (Main 2026-12-17 06:45Z): waiting 25s and retrying nothing is the worst of both
+ENRICH_DEADLINE = 1200                            # if the fetch phase already took this long, skip enrichment and publish (Main 2026-12-17 06:47Z): worst case must stay clear of the 25-min job timeout
 def _net_only(err):
     # a source that failed because the runner lost the network, not because the source answered badly
     e = str(err or "")
     if not e: return False
+    if e.startswith("HTTPError") and "503" in e: return True          # 503 is temporary server-side state, not a verdict on the feed (Main 2026-12-17 06:45Z: 503 alone; 429/403/404/500 stay out)
     if e.startswith("HTTPError") or "ParseError" in e: return False   # 403/404/500/parse is the source's own answer: never retried in this pass
     return "URLError" in e or "TimeoutError" in e or "timed out" in e or "Errno 101" in e or "Errno 104" in e or "Connection reset" in e
 SKIP_ERR = "skipped: circuit breaker (network down)"
@@ -412,9 +415,16 @@ def main():
     _cand=[s for s in active if s["id"] in res and _net_only(res[s["id"]][2])]
     _cand.sort(key=lambda s:(-int(NETFAILS.get(s["id"],0) or 0), s["id"]))   # most-persistent failures first (order of Main 2026-12-17 03:38Z)
     _netpass["candidates"]=len(_cand)
-    if _cand:
+    _passwait=random.uniform(20,30)
+    _netpass["budget_left"]=int(max(0, FETCH_BUDGET - (time.monotonic()-_fetch_start-_breaker["paused"]))) if _cand else None
+    if _cand and _breaker["fired"]:
+        _netpass["stopped"]="skipped_breaker"
+    elif _cand and _netpass["budget_left"] < max(NET_PASS_MIN_BUDGET, _passwait+30):
+        # order of Main 2026-12-17 06:45Z + 06:47Z: the wait and the retries are fetch time like any other, so the pass only starts if it fits
+        _netpass["stopped"]="skipped_no_budget"
+    elif _cand:
         _pt0=time.monotonic()
-        time.sleep(random.uniform(20,30))
+        time.sleep(_passwait)
         for s in _cand:
             if time.monotonic()-_pt0 >= NET_PASS_CAP:
                 _netpass["capped"]=True; _netpass["stopped"]="cap"; break
@@ -422,7 +432,13 @@ def main():
                 _netpass["capped"]=True; _netpass["stopped"]=("breaker" if _breaker["fired"] else "budget"); break
             r=get(s); _netpass["retried"]+=1
             if r[2] is None: res[s["id"]]=r; _netpass["recovered"]+=1
-        print(f"network retry pass: {_netpass['candidates']} network-only failures, retried {_netpass['retried']}, recovered {_netpass['recovered']}"+(", stopped at the %ds cap"%NET_PASS_CAP if _netpass["stopped"]=="cap" else (", stopped early: "+_netpass["stopped"] if _netpass["stopped"] else "")), flush=True)
+    if _cand:
+        if _netpass["stopped"]=="cap": _stopmsg=", stopped at the %ds cap"%NET_PASS_CAP
+        elif _netpass["stopped"]=="skipped_no_budget": _stopmsg=", skipped_no_budget: only %ds of fetch budget left (<%ds)"%(int(_netpass["budget_left"] or 0),NET_PASS_MIN_BUDGET)
+        elif _netpass["stopped"]=="skipped_breaker": _stopmsg=", skipped_breaker: circuit breaker fired"
+        elif _netpass["stopped"]: _stopmsg=", stopped early: "+_netpass["stopped"]
+        else: _stopmsg=""
+        print(f"network retry pass: {_netpass['candidates']} network-only failures, retried {_netpass['retried']}, recovered {_netpass['recovered']}"+_stopmsg, flush=True)
     for src,items,err in [res[s["id"]] for s in srcs if s["id"] in res]:
         items=items[:PER_SRC]
         status[src["id"]]={"name":src["name"],"ok":err is None,"count":len(items),"error":err}
@@ -456,7 +472,11 @@ def main():
             json.dump({"p":p},open(".cache/b/%s.json"%a["id"],"w"),ensure_ascii=False,separators=(",",":"))
             a["body"]=True; a["body_checked"]=True; a["bv"]=2; a["berr"]=None
     import os as _os
-    if _breaker["fired"]:                              # network is down: enrichment would only burn time
+    _elapsed_end=time.monotonic()-_run_start
+    _enrich_skipped=bool(_elapsed_end > ENRICH_DEADLINE)
+    if _enrich_skipped:                                # order of Main 2026-12-17 06:47Z: publishing without enrichment beats losing the round to the job timeout
+        print(f"enrich skipped: {int(_elapsed_end)}s elapsed (> {ENRICH_DEADLINE}s deadline) - writing and publishing what we have", flush=True)
+    elif _breaker["fired"]:                            # network is down: enrichment would only burn time
         print("og:image lookups 0 (skipped: circuit breaker)")
     else:
         n=0 if _os.environ.get("SKIP_ENRICH") else enrich(list(old.values())); print("og:image lookups",n)
@@ -514,6 +534,10 @@ def main():
     json.dump({"updated":datetime.now(timezone.utc).isoformat(),"total":len(arts),"body":sum(1 for a in arts if a.get("body")),"sources":cov},open("data/coverage.json","w"),ensure_ascii=False,separators=(",",":"))
     json.dump({"updated":datetime.now(timezone.utc).isoformat(),"new":new,"sources":status,"articles":arts},
       open(target,"w"),ensure_ascii=False,separators=(",",":"))
+    _w503=sorted(k for k,st in status.items() if str(st.get("error") or "").startswith("HTTPError") and "503" in str(st.get("error")))
+    _w429=sorted(k for k,st in status.items() if str(st.get("error") or "").startswith("HTTPError") and "429" in str(st.get("error")))
+    if _w503 or _w429:
+        print(f"http wall: {len(_w503)} sources answered 503, {len(_w429)} answered 429 | 503: "+(", ".join(_w503) or "-")+" | 429: "+(", ".join(_w429) or "-"), flush=True)
     _net_err=sum(1 for s in status.values() if s.get("error") and ("URLError" in str(s["error"]) or "TimeoutError" in str(s["error"])))
     _network_flap=_net_err>NET_FLAP_THRESHOLD   # see NET_FLAP_THRESHOLD: a flap round must not park healthy feeds for 24h
     # guard status: a small record of every hold so we can see how often the guard held (order 2026-12-16 16:52Z)
@@ -530,7 +554,12 @@ def main():
         _gs["last_budget_skipped"]=sum(1 for s in status.values() if s.get("error")==SKIP_BUDGET)
         _gs["last_network_errors"]=_net_err; _gs["last_network_flap"]=_network_flap
         _gs["last_net_pass"]=_netpass
+        _gs["last_enrich_skipped"]=_enrich_skipped
         _gs["net_fail_top"]=sorted(((k,v) for k,v in NETFAILS.items()), key=lambda kv:-kv[1])[:5]
+        _gs["last_http_wall"]={"503":_w503,"429":_w429}
+        _wall=_gs.get("http_wall_history") or []
+        _wall.append({"at":_gs["updated"],"n503":len(_w503),"n429":len(_w429),"ids503":_w503,"ids429":_w429})
+        _gs["http_wall_history"]=_wall[-20:]   # rolling 20 rounds: is the same set of domains repeating?
         if keep_prev:
             _why=[]
             if ok_now<300: _why.append("ok %d < 300"%ok_now)
