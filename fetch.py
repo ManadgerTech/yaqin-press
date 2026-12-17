@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Yaqin Press aggregator: fetch RSS/Atom feeds -> data/articles.json. Stdlib only, free."""
-import json, re, hashlib, html, sys, time, threading, collections, urllib.request, concurrent.futures as cf
+import json, re, hashlib, html, sys, time, random, threading, collections, urllib.request, concurrent.futures as cf
 import xml.etree.ElementTree as ET
 from email.utils import parsedate_to_datetime
 from datetime import datetime, timezone, timedelta
@@ -279,6 +279,13 @@ _conn_hosts = {}                                     # host -> last failure time
 _415 = {"n": 0, "hosts": {}, "seen": set()}
 _415_lock = threading.Lock()
 _fetch_start = 0.0
+NET_PASS_CAP = 150                                  # whole sequential retry pass for network-only failures (order of Main 2026-12-17 03:37Z)
+def _net_only(err):
+    # a source that failed because the runner lost the network, not because the source answered badly
+    e = str(err or "")
+    if not e: return False
+    if e.startswith("HTTPError") or "ParseError" in e: return False   # 403/404/500/parse is the source's own answer: never retried in this pass
+    return "URLError" in e or "TimeoutError" in e or "timed out" in e or "Errno 101" in e or "Errno 104" in e or "Connection reset" in e
 SKIP_ERR = "skipped: circuit breaker (network down)"
 SKIP_BUDGET = "skipped: fetch budget reached"
 def breaker_signal(err):
@@ -396,6 +403,21 @@ def main():
         for r in ex.map(get_direct,direct): res[r[0]["id"]]=r
     with cf.ThreadPoolExecutor(2) as ex:
         for r in ex.map(get_retry,gn): res[r[0]["id"]]=r
+    # network-only retry pass (order of Main 2026-12-17 03:37Z): one retry per source, sequential - parallelism is what takes sites down.
+    # One jittered wait at the start of the pass, not before every source: with a 150s cap a 20-30s wait per source would allow five
+    # retries in a storm of a hundred, which cannot bring a stormed round back above 300.
+    _netpass={"candidates":0,"retried":0,"recovered":0,"capped":False}
+    _cand=[s for s in active if s["id"] in res and _net_only(res[s["id"]][2])]
+    _netpass["candidates"]=len(_cand)
+    if _cand:
+        _pt0=time.monotonic()
+        time.sleep(random.uniform(20,30))
+        for s in _cand:
+            if time.monotonic()-_pt0 >= NET_PASS_CAP or stop_fetching():
+                _netpass["capped"]=True; break
+            r=get(s); _netpass["retried"]+=1
+            if r[2] is None: res[s["id"]]=r; _netpass["recovered"]+=1
+        print(f"network retry pass: {_netpass['candidates']} network-only failures, retried {_netpass['retried']}, recovered {_netpass['recovered']}"+(", stopped at the %ds cap"%NET_PASS_CAP if _netpass["capped"] else ""), flush=True)
     for src,items,err in [res[s["id"]] for s in srcs if s["id"] in res]:
         items=items[:PER_SRC]
         status[src["id"]]={"name":src["name"],"ok":err is None,"count":len(items),"error":err}
@@ -502,6 +524,7 @@ def main():
         _gs["last_budget_hit"]=bool(_retry_state["budget_hit"])
         _gs["last_budget_skipped"]=sum(1 for s in status.values() if s.get("error")==SKIP_BUDGET)
         _gs["last_network_errors"]=_net_err; _gs["last_network_flap"]=_network_flap
+        _gs["last_net_pass"]=_netpass
         if keep_prev:
             _why=[]
             if ok_now<300: _why.append("ok %d < 300"%ok_now)
