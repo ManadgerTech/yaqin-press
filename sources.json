@@ -1240,13 +1240,6 @@
    "mode": "rss"
   },
   {
-   "id": "almadrpress",
-   "name": "المدار الإلكترونية (almadrpress.com)",
-   "lang": "ar",
-   "url": "https://almadrpress.com/?feed=rss2",
-   "mode": "rss"
-  },
-  {
    "id": "almaghreb24",
    "name": "المغرب 24 (almaghreb24.com)",
    "lang": "ar",
@@ -2799,5 +2792,6 @@
    "lang": "ar",
    "url": "https://news.google.com/rss/search?q=site%3Aindependentarabia.com+when%3A7d&hl=ar&gl=MA&ceid=MA%3Aar",
    "mode": "gnews"
-  } ]
+  }
+ ]
 }
