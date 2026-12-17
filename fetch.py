@@ -58,6 +58,81 @@ def feed_headers(src,accept=None):
     h={"User-Agent":UA,"Accept":accept or FEED_ACCEPT,
        "Accept-Language":"ar,fr;q=0.9,en;q=0.8","Accept-Encoding":"identity"}
     return h
+# DNS probe (order of Main 2026-12-17 17:44Z): what name resolution said at the moment of a network failure, and whether the
+# resolver was answering at all during the wave. Measurement only: nothing here changes a timeout, a spacing, the concurrency or a threshold.
+DNS_SAMPLE_MAX = 10
+DNS_REF_HOSTS = ["manadgertech.github.io","github.com","www.google.com"]
+_DNS_LOCK = threading.Lock()
+_DNS_SAMPLES = []          # one entry per sampled host, filled in by its probe thread
+_DNS_SEEN = set()
+_DNS_RESULT = {}
+_DNS_EX = cf.ThreadPoolExecutor(max_workers=4)
+
+def _dns_lookup(host):
+    import socket
+    t0=time.monotonic()
+    try:
+        inf=socket.getaddrinfo(host,443,proto=socket.IPPROTO_TCP)
+        ips=[]
+        for f in inf:
+            a=f[4][0]
+            if a not in ips: ips.append(a)
+        return {"host":host,"ok":True,"ms":int((time.monotonic()-t0)*1000),"addr":ips[:3],"n":len(ips)}
+    except Exception as e:
+        return {"host":host,"ok":False,"ms":int((time.monotonic()-t0)*1000),"err":f"{type(e).__name__}: {e}"}
+
+def _dns_note(src, err):
+    """fire one resolution probe the moment a network failure happens; at most DNS_SAMPLE_MAX distinct hosts per round"""
+    try:
+        if not _net_only(err): return
+        h=urllib.parse.urlsplit(src["url"]).hostname
+        if not h: return
+        with _DNS_LOCK:
+            if h in _DNS_SEEN or len(_DNS_SAMPLES)>=DNS_SAMPLE_MAX: return
+            _DNS_SEEN.add(h); _DNS_SAMPLES.append({"host":h,"at":datetime.now(timezone.utc).isoformat()})
+            i=len(_DNS_SAMPLES)-1
+        def _run(i=i,h=h):
+            r=_dns_lookup(h)
+            with _DNS_LOCK: _DNS_SAMPLES[i].update(r)
+        _DNS_EX.submit(_run)
+    except Exception: pass
+
+def _dns_ref():
+    """plain resolution test of the fixed reference hosts; bounded to 6s in total so a dead resolver cannot hold the round"""
+    t0=time.monotonic(); fs=[_DNS_EX.submit(_dns_lookup,h) for h in DNS_REF_HOSTS]; out=[]
+    for f,h in zip(fs,DNS_REF_HOSTS):
+        try: out.append(f.result(timeout=max(0.2,6.0-(time.monotonic()-t0))))
+        except Exception: out.append({"host":h,"ok":None,"err":"probe_timeout","ms":None})
+    return out
+
+def _dns_report():
+    """cluster or spread: did the failing hosts share one resolver answer, or did each get its own?"""
+    t0=time.monotonic()
+    while True:
+        with _DNS_LOCK: pend=sum(1 for x in _DNS_SAMPLES if "ok" not in x)
+        if not pend or time.monotonic()-t0>4: break
+        time.sleep(0.2)
+    with _DNS_LOCK: s=[dict(x) for x in _DNS_SAMPLES]
+    ok=[x for x in s if x.get("ok") is True]; bad=[x for x in s if x.get("ok") is False]
+    pend=[x for x in s if "ok" not in x]; addrs=[]
+    for x in ok:
+        for a in (x.get("addr") or []):
+            if a not in addrs: addrs.append(a)
+    shared=None
+    for x in ok:
+        st=set(x.get("addr") or [])
+        shared=st if shared is None else (shared & st)
+    shared=sorted(shared or [])
+    if not s: v="no_network_failures"
+    elif not ok and not bad: v="probes_unfinished"
+    elif ok and len(ok)>=int(0.8*len(s)):
+        v="resolved_ok: %d/%d resolved (%d distinct addresses, one shared answer: %s) - names resolved, so the block was route/egress, not the resolver"%(len(ok),len(s),len(addrs),("yes "+",".join(shared[:2])) if shared else "no")
+    elif bad and len(bad)>=int(0.8*len(s)):
+        v="resolved_fail: %d/%d did not resolve - the resolver itself was not answering"%(len(bad),len(s))
+    else:
+        v="spread: %d resolved (%d distinct addresses), %d failed"%(len(ok),len(addrs),len(bad))
+    return {"samples":s,"verdict":v,"distinct_addrs":len(addrs),"shared_addrs":shared[:3],"resolved":len(ok),"failed":len(bad),"pending":len(pend)}
+
 def get(src):
     for a in range(2):
         if a and stop_fetching(): break             # the network is gone: do not spend a second attempt
@@ -94,6 +169,7 @@ def get(src):
                     err=f"{type(e4).__name__}: {e4}"; note_conn_fail(src, err)
                     snip=raw[:200].decode("utf-8","ignore").replace("\n"," ").replace("\r"," ")
                     print(f"parse retry fail {src['id']} payload: {snip}",flush=True)
+            _dns_note(src,err)
             time.sleep(1)
     return src,[],err
 import urllib.parse, urllib.error
@@ -378,8 +454,9 @@ def get_direct(src):
     note_415(src, r[2])
     return r
 def main():
-    global _run_start, _fetch_start
+    global _run_start, _fetch_start, _DNS_RESULT
     _run_start = time.monotonic(); _fetch_start = _run_start   # the breaker window counts from the start of the fetch phase
+    _DNS_BASE_F=[_DNS_EX.submit(_dns_lookup,h) for h in DNS_REF_HOSTS]   # plain resolution test at the start of the round (Main 2026-12-17 17:44Z)
     import os; os.makedirs("data",exist_ok=True)
     srcs=json.load(open("sources.json"))["sources"]
     try: QUAR=json.load(open("data/quarantine.json"))
@@ -439,6 +516,25 @@ def main():
         elif _netpass["stopped"]: _stopmsg=", stopped early: "+_netpass["stopped"]
         else: _stopmsg=""
         print(f"network retry pass: {_netpass['candidates']} network-only failures, retried {_netpass['retried']}, recovered {_netpass['recovered']}"+_stopmsg, flush=True)
+    # DNS evidence for the wave (Main 2026-12-17 17:44Z): the moment-of-failure probes, plus a plain resolution test run right now.
+    _dns_base=[]
+    for f,h in zip(_DNS_BASE_F,DNS_REF_HOSTS):
+        try: _dns_base.append(f.result(timeout=0.05))
+        except Exception: _dns_base.append({"host":h,"ok":None,"err":"unfinished","ms":None})
+    _dns_netfail=[k for k,v in res.items() if _net_only(v[2])]
+    _dns_during=_dns_ref() if _dns_netfail else []
+    _dns_rep=_dns_report()
+    _DNS_RESULT={"baseline":_dns_base,"during":_dns_during,"net_fail_hosts":len(set((urllib.parse.urlsplit(s["url"]).hostname or "") for s in active if s["id"] in res and _net_only(res[s["id"]][2])))}
+    _DNS_RESULT.update(_dns_rep)
+    if _dns_rep["samples"] or _dns_during:
+        _fmt=lambda xs: ", ".join("%s=%s"%(x.get("host"),("ok" if x.get("ok") else (x.get("err") or "pending"))) for x in xs)
+        print("dns: reference hosts at round start: "+_fmt(_dns_base), flush=True)
+        if _dns_during: print("dns: reference hosts during the wave: "+_fmt(_dns_during), flush=True)
+        for x in _dns_rep["samples"][:DNS_SAMPLE_MAX]:
+            _ans=(",".join(x.get("addr") or [])+" (%sms)"%x.get("ms")) if x.get("ok") else (x.get("err") or "pending")
+            print("dns sample %s -> %s"%(x.get("host"),_ans), flush=True)
+        print("dns verdict: "+_dns_rep["verdict"], flush=True)
+
     for src,items,err in [res[s["id"]] for s in srcs if s["id"] in res]:
         items=items[:PER_SRC]
         status[src["id"]]={"name":src["name"],"ok":err is None,"count":len(items),"error":err}
@@ -565,6 +661,7 @@ def main():
         _gs["last_enrich_skipped"]=_enrich_skipped
         _gs["net_fail_top"]=sorted(((k,v) for k,v in NETFAILS.items()), key=lambda kv:-kv[1])[:5]
         _gs["last_http_wall"]={"503":_w503,"429":_w429,"403":_w403}
+        _gs["last_dns"]=_DNS_RESULT   # Main 2026-12-17 17:44Z: resolver answer at the moment of failure, and whether the failures clustered
         _wall=_gs.get("http_wall_history") or []
         _wall.append({"at":_gs["updated"],"n503":len(_w503),"n429":len(_w429),"n403":len(_w403),"ids503":_w503,"ids429":_w429,"ids403":_w403})
         _gs["http_wall_history"]=_wall[-20:]   # rolling 20 rounds: is the same set of domains repeating?
