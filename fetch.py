@@ -536,8 +536,9 @@ def main():
       open(target,"w"),ensure_ascii=False,separators=(",",":"))
     _w503=sorted(k for k,st in status.items() if str(st.get("error") or "").startswith("HTTPError") and "503" in str(st.get("error")))
     _w429=sorted(k for k,st in status.items() if str(st.get("error") or "").startswith("HTTPError") and "429" in str(st.get("error")))
-    if _w503 or _w429:
-        print(f"http wall: {len(_w503)} sources answered 503, {len(_w429)} answered 429 | 503: "+(", ".join(_w503) or "-")+" | 429: "+(", ".join(_w429) or "-"), flush=True)
+    _w403=sorted(k for k,st in status.items() if str(st.get("error") or "").startswith("HTTPError") and "403" in str(st.get("error")))
+    if _w503 or _w429 or _w403:
+        print(f"http wall: {len(_w503)} sources answered 503, {len(_w429)} answered 429, {len(_w403)} answered 403 | 503: "+(", ".join(_w503) or "-")+" | 429: "+(", ".join(_w429) or "-")+" | 403: "+(", ".join(_w403) or "-"), flush=True)
     _net_err=sum(1 for s in status.values() if s.get("error") and ("URLError" in str(s["error"]) or "TimeoutError" in str(s["error"])))
     _network_flap=_net_err>NET_FLAP_THRESHOLD   # see NET_FLAP_THRESHOLD: a flap round must not park healthy feeds for 24h
     # guard status: a small record of every hold so we can see how often the guard held (order 2026-12-16 16:52Z)
@@ -556,9 +557,9 @@ def main():
         _gs["last_net_pass"]=_netpass
         _gs["last_enrich_skipped"]=_enrich_skipped
         _gs["net_fail_top"]=sorted(((k,v) for k,v in NETFAILS.items()), key=lambda kv:-kv[1])[:5]
-        _gs["last_http_wall"]={"503":_w503,"429":_w429}
+        _gs["last_http_wall"]={"503":_w503,"429":_w429,"403":_w403}
         _wall=_gs.get("http_wall_history") or []
-        _wall.append({"at":_gs["updated"],"n503":len(_w503),"n429":len(_w429),"ids503":_w503,"ids429":_w429})
+        _wall.append({"at":_gs["updated"],"n503":len(_w503),"n429":len(_w429),"n403":len(_w403),"ids503":_w503,"ids429":_w429,"ids403":_w403})
         _gs["http_wall_history"]=_wall[-20:]   # rolling 20 rounds: is the same set of domains repeating?
         if keep_prev:
             _why=[]
