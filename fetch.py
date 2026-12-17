@@ -540,7 +540,9 @@ def main():
     if _w503 or _w429 or _w403:
         print(f"http wall: {len(_w503)} sources answered 503, {len(_w429)} answered 429, {len(_w403)} answered 403 | 503: "+(", ".join(_w503) or "-")+" | 429: "+(", ".join(_w429) or "-")+" | 403: "+(", ".join(_w403) or "-"), flush=True)
     _net_err=sum(1 for s in status.values() if s.get("error") and ("URLError" in str(s["error"]) or "TimeoutError" in str(s["error"])))
-    _network_flap=_net_err>NET_FLAP_THRESHOLD   # see NET_FLAP_THRESHOLD: a flap round must not park healthy feeds for 24h
+    _pn=sum(1 for s in status.values() if not s.get("ok") and "ParseError" in str(s.get("error") or ""))
+    _flap_reason=("network errors %d > %d"%( _net_err, NET_FLAP_THRESHOLD)) if _net_err>NET_FLAP_THRESHOLD else ("circuit breaker fired" if _breaker["fired"] else "")
+    _network_flap=bool(_flap_reason)   # Main 2026-12-17 15:07Z: the breaker firing is stronger evidence of a wave than a counter that only counts what it managed to classify; a flap round must not park healthy feeds for 24h
     # guard status: a small record of every hold so we can see how often the guard held (order 2026-12-16 16:52Z)
     try:
         _gp="data/guard-status.json"
@@ -554,6 +556,11 @@ def main():
         _gs["last_budget_hit"]=bool(_retry_state["budget_hit"])
         _gs["last_budget_skipped"]=sum(1 for s in status.values() if s.get("error")==SKIP_BUDGET)
         _gs["last_network_errors"]=_net_err; _gs["last_network_flap"]=_network_flap
+        _gs["last_flap_reason"]=_flap_reason
+        if _network_flap:
+            _fh=_gs.get("flap_history") or []
+            _fh.append({"at":_gs["updated"],"reason":_flap_reason,"parse_skipped":_pn})   # Main 2026-12-17 15:07Z: every round where counting was skipped, with the reason
+            _gs["flap_history"]=_fh[-20:]
         _gs["last_net_pass"]=_netpass
         _gs["last_enrich_skipped"]=_enrich_skipped
         _gs["net_fail_top"]=sorted(((k,v) for k,v in NETFAILS.items()), key=lambda kv:-kv[1])[:5]
@@ -614,9 +621,8 @@ def main():
         elif _net_only(s.get("error")): NETFAILS[k]=int(NETFAILS.get(k,0) or 0)+1
     try: json.dump(NETFAILS,open("data/net-fails.json","w"),ensure_ascii=False,separators=(",",":"))
     except Exception as e: print("net-fails write failed:",e)
-    if _network_flap:
-        _pn=sum(1 for s in status.values() if not s.get("ok") and "ParseError" in str(s.get("error") or ""))
-        if _pn: print(f"quarantine: {_pn} parse failures not counted - network flap ({_net_err} network errors > {NET_FLAP_THRESHOLD})",flush=True)
+    if _network_flap and _pn:
+        print(f"quarantine: {_pn} parse failures not counted - network flap ({_flap_reason})",flush=True)
     _skipped=[k for k,s in status.items() if s.get("error")==SKIP_BUDGET]
     try: json.dump(_skipped,open("data/budget_skipped.json","w"),ensure_ascii=False,separators=(",",":"))
     except Exception as e: print("budget-skip write failed:",e)
