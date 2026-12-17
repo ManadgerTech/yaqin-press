@@ -627,8 +627,18 @@ def main():
                 print(f"FAILOVER: live dataset was {int(age_s/60)} min old and this round holds {len(arts)}/{prev_n} articles; publishing instead of holding",flush=True)
             else:
                 print(f"FAILOVER SKIPPED: live dataset {int(age_s/60)} min old but this round holds only {len(arts)} articles vs {prev_n} live; keeping the fuller dataset",flush=True)
+    # order of Main 2026-12-17 17:59Z: a round blocked by the breaker still publishes what it collected instead of freezing the live
+    # dataset - the pool is kept (nothing older replaces anything newer) and the dataset carries round.mode=partial_breaker plus the
+    # honest count (ok_now of len(active) sources), so the page can say "238 of 400" rather than a number we invented.
+    _breaker_partial=bool(keep_prev and _breaker["fired"])
+    if _breaker_partial:
+        target="data/articles.json"
+        print(f"BREAKER PARTIAL PUBLISH: circuit breaker fired, publishing this round's {ok_now}/{len(active)} sources instead of holding",flush=True)
     json.dump({"updated":datetime.now(timezone.utc).isoformat(),"total":len(arts),"body":sum(1 for a in arts if a.get("body")),"sources":cov},open("data/coverage.json","w"),ensure_ascii=False,separators=(",",":"))
-    json.dump({"updated":datetime.now(timezone.utc).isoformat(),"new":new,"sources":status,"articles":arts},
+    _pub_ns=len({a.get("source") for a in arts})
+    _round_meta={"ok":ok_now,"total":len(active),"sources_in_data":_pub_ns,"mode":("partial_breaker" if _breaker_partial else "full"),
+                 "reason":("circuit breaker fired" if _breaker_partial else ""),"at":datetime.now(timezone.utc).isoformat()}
+    json.dump({"updated":datetime.now(timezone.utc).isoformat(),"new":new,"round":_round_meta,"sources":status,"articles":arts},
       open(target,"w"),ensure_ascii=False,separators=(",",":"))
     _w503=sorted(k for k,st in status.items() if str(st.get("error") or "").startswith("HTTPError") and "503" in str(st.get("error")))
     _w429=sorted(k for k,st in status.items() if str(st.get("error") or "").startswith("HTTPError") and "429" in str(st.get("error")))
@@ -669,12 +679,15 @@ def main():
             _why=[]
             if ok_now<300: _why.append("ok %d < 300"%ok_now)
             if prev_ok and ok_now<0.6*prev_ok: _why.append("ok %d < 60%% of previous %d"%(ok_now,prev_ok))
-            _holds.append({"at":_gs["updated"],"ok":ok_now,"total":len(active),"prev_ok":prev_ok,"articles":len(arts),"reason":"; ".join(_why) or "hold","published_to":target,"elapsed_s":_gs["last_elapsed_s"],"budget_skipped":_gs["last_budget_skipped"]})
+            _holds.append({"at":_gs["updated"],"ok":ok_now,"total":len(active),"prev_ok":prev_ok,"articles":len(arts),"reason":"; ".join(_why) or "hold","published_to":target,"mode":("partial_breaker" if _breaker_partial else "hold"),"elapsed_s":_gs["last_elapsed_s"],"budget_skipped":_gs["last_budget_skipped"]})
             _gs["holds"]=_holds[-50:]
         _gs["last_hold"]=(_gs.get("holds") or [None])[-1]
+        _gs["last_publish"]={"at":_gs["updated"],"mode":_round_meta["mode"],"ok":ok_now,"total":len(active),"articles":len(arts),"sources_in_data":_pub_ns,"target":target}
+        _ph=_gs.get("publish_history") or []
+        _ph.append(_gs["last_publish"]); _gs["publish_history"]=_ph[-20:]
         json.dump(_gs,open(_gp,"w"),ensure_ascii=False,separators=(",",":"))
     except Exception as e: print("guard-status write failed:",e)
-    if keep_prev:
+    if keep_prev and not _breaker_partial:
         print(f"GUARD: kept the previous dataset - this run has {ok_now}/{len(active)} ok sources, previous had {prev_ok}; wrote {target} instead of data/articles.json", flush=True)
     import os as _os2
     if not _os2.environ.get("SKIP_INDEX"):
@@ -724,7 +737,7 @@ def main():
     try: json.dump(_skipped,open("data/budget_skipped.json","w"),ensure_ascii=False,separators=(",",":"))
     except Exception as e: print("budget-skip write failed:",e)
     if _skipped: print(f"budget skipped {len(_skipped)} feeds; they go first next round",flush=True)
-    if keep_prev:
+    if keep_prev and not _breaker_partial:
         print(f"GUARD compare: data/articles.json keeps {prev_ok} ok sources, {target} holds {ok_now} ok sources", flush=True)
     if ok==0 and not _breaker["fired"]: sys.exit(1)   # a tripped breaker still commits what it has; a silent zero does not
 if __name__=="__main__": main()
