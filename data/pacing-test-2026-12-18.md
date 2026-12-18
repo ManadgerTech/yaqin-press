@@ -38,8 +38,31 @@ one piece of infrastructure. That is why this is worth a pacing test.
 | 03:39:41 | ~ | 7 | — | — | — |
 | 02:19:46 | 242 | 8 | 58 | 1097.1 | yes |
 
-## Rounds under the new setting
+## Rounds under the new setting (0.35)
 
-| round (UTC) | ok/398 | 403 | network errors | elapsed s | budget hit |
-|---|---|---|---|---|---|
-| (to be filled) | | | | | |
+| round (UTC) | ok/398 | 403 | 503 | network errors | elapsed s | budget hit | note |
+|---|---|---|---|---|---|---|---|
+| 05:27:06 | 396 | 0 | 0 | 2 | 358.5 | no | ordinary round |
+| 05:55:56 | 295 | 0 | 23 | 51 | 873.4 | YES | storm round; 29 feeds never attempted; retry pass never started (stopped=skipped_no_budget) |
+
+The 05:05:19 round (396/398, 0x403, 325.8s) is NOT part of the test: its run started at
+04:59:36, before the change was committed at 05:00:49.
+
+## Conclusion — REVERTED (Main's order 2026-12-18 06:02Z, applied 06:05Z)
+
+STAGGER_S is back to 0.15. Why the trade was refused:
+
+- Ordinary round time: 226-250s before, 358s after, about 40% slower on every ordinary
+  round, to protect against a wall that only appears on storm rounds and clears itself.
+- The storm round under the new setting published 295/398 (below the 300 floor, so
+  `partial_blocked`), with 29 feeds never attempted and the network retry pass never
+  starting at all. A 403 wall on one shared host costs fewer sources than that.
+- The 403 count did drop to zero in both rounds under the new setting, but TWO rounds is
+  not enough to prove causation: the wall is intermittent (03:46 and 04:51 had it;
+  03:51, 04:05, 04:24, 04:46 did not), so a clean pair could simply be a quiet window.
+
+Accepted loss: the 403 wall on that one shared host, and the Cloudflare cluster. The page
+already tells the reader the truth with the honest line, and the next round recovers.
+
+Next check: the first ordinary round after the revert, to confirm we are back to the
+226-250s baseline.
