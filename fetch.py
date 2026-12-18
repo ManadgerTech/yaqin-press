@@ -378,7 +378,7 @@ def breaker_signal(err):
     if "Errno 111" in e or "Connection refused" in e: return True
     if "Errno 104" in e or "Connection reset" in e: return True
     if "timed out" in e or "TimeoutError" in e: return True
-    if "HTTP Error 415" in e: return True
+    if re.search(r"HTTP Error 415\b", e): return False  # Main 2026-12-18 23:38Z: a 415 is a media-type rejection from the host answering us, exactly like a 403 - it must not trip the breaker. It still counts in last_http_wall and those hosts stay in the retry queue; real timeouts and 5xx still trip it.
     if re.search(r"HTTP Error 5\d\d", e): return True
     return False
 def note_conn_fail(src, err):
@@ -432,6 +432,7 @@ _live_stop = threading.Event()
 _live_lock = threading.Lock()
 _live = {"queued": 0, "retried": 0, "recovered": 0, "stopped": "", "started": 0.0}
 _live_done = {}      # sid -> result tuple from an early retry that succeeded (applied to res after the pools finish)
+_live_closed = {"closed": False, "frozen": False}   # closed: the pools have finished, so an empty queue means done; frozen: main has read the recoveries, stop writing
 _live_queued = set()  # sid already queued for an early retry (dedupe on offer)
 _live_tried = set()   # sid actually retried early: only then may the sequential pass skip it, so nothing is lost if the early worker stops
 def offer_live_retry(src, err):
@@ -444,11 +445,15 @@ def offer_live_retry(src, err):
     try: _live_q.put_nowait(sid)
     except Exception: pass
 def _live_retry_loop(byid):
+    # order of Main 2026-12-18 23:38Z: the early retry runs to the end of its window (the 840s fetch budget),
+    # not to the end of the pools - the reserve exists so a wave's failures get retried, not to sit idle.
     while True:
         if _live_stop.is_set(): return
         try: sid = _live_q.get(timeout=1.0)
-        except queue.Empty: continue
-        if sid is None or _live_stop.is_set(): return
+        except queue.Empty:
+            if _live_closed["closed"]: return
+            continue
+        if sid is None: return
         if _breaker["fired"]:
             _live["stopped"] = _live["stopped"] or "breaker"; return
         if over_budget():
@@ -463,7 +468,7 @@ def _live_retry_loop(byid):
         r = get(s)
         with _live_lock:
             _live["retried"] += 1
-            if r[2] is None:
+            if r[2] is None and not _live_closed["frozen"]:
                 _live_done[sid] = r; _live["recovered"] += 1
 def retryable(err):
     e = str(err or "")
@@ -541,11 +546,18 @@ def main():
         for r in ex.map(get_direct,direct): res[r[0]["id"]]=r
     with cf.ThreadPoolExecutor(2) as ex:
         for r in ex.map(get_retry,gn): res[r[0]["id"]]=r
-    _live_stop.set()
-    try: _live_q.put_nowait(None)
-    except Exception: pass
-    _live_th.join(timeout=45)
-    for _sid,_r in list(_live_done.items()): res[_sid]=_r    # an early retry that succeeded wins over the pool's failure entry
+    _live_closed["closed"]=True          # no more failures will be queued: an empty queue now means done
+    _join_for=max(0.0, FETCH_BUDGET - (time.monotonic()-_fetch_start-_breaker["paused"])) + 60
+    _live_th.join(timeout=_join_for)     # bounded by the fetch budget, so this can never outrun the round
+    if _live_th.is_alive():
+        _live_stop.set()
+        try: _live_q.put_nowait(None)
+        except Exception: pass
+        _live_th.join(timeout=20)
+    with _live_lock:
+        _live_closed["frozen"]=True
+        _recovered_live=dict(_live_done)
+    for _sid,_r in _recovered_live.items(): res[_sid]=_r    # an early retry that succeeded wins over the pool's failure entry
     if _live["queued"]:
         _lstop=(", stopped early: "+_live["stopped"]) if _live["stopped"] else ""
         _handed=max(0,_live["queued"]-_live["retried"])
