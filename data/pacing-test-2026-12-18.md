@@ -1,0 +1,45 @@
+# Pacing test against the 403 wall — 2026-12-18
+
+Order: Main, 2026-12-18 05:00Z. One change at a time; record the 403 count per round;
+keep the slower settings permanently if the wall drops without the round blowing past the
+fetch budget; never touch what the reader sees; do not touch the user agent unless pacing
+proves nothing. Report after three rounds under the new settings.
+
+## What the 403 wall is (measured 2026-12-18 04:59Z from outside the runner)
+
+- Round 04:51:39Z: 33 sources answered 403, zero network errors, published 365/398.
+- The same 33 sources answered 403 in round 03:46:30Z: 33 of 33 identical.
+  In the rounds between (03:51, 04:05, 04:24, 04:46) they were healthy.
+- DNS (Google DoH, public): 32 of the 33 domains resolve into four /24 blocks of one
+  shared hosting provider — 147.79.120.0/24 (17), 77.37.76.0/24 (17),
+  92.112.198.0/24 (17), 148.135.128.0/24 (13). The exception is saispress.com
+  (2.57.91.248, 84.32.84.202).
+- The other cluster seen earlier (hespress-ar/en/fr, lamarocaine, marocentreprise,
+  sefroupress-com, telquel-ma, tetouan44) is entirely behind Cloudflare
+  (104.x / 172.67.x) and does not overlap the 33.
+
+So the 403 set does not change at random: it repeats as two stable clusters, each tied to
+one piece of infrastructure. That is why this is worth a pacing test.
+
+## Change 1 (2026-12-18 05:00Z): stagger 0.15s -> 0.35s
+
+- fetch.py: the per-request `time.sleep(0.15)` in `get()` became `STAGGER_S = 0.35`.
+- Worker count untouched (6 direct, 2 gnews). Nothing else changed. Reader-facing
+  honesty untouched: the header line and the 380 threshold stay exactly as they are.
+
+## Baseline (before the change)
+
+| round (UTC) | ok/398 | 403 | network errors | elapsed s | budget hit |
+|---|---|---|---|---|---|
+| 04:24:58 | 397 | 0 | 0 | 226.4 | no |
+| 04:46:10 | 397 | 0 | 0 | — | no |
+| 04:51:39 | 365 | 33 | 0 | 249.6 | no |
+| 03:46:30 | 363 | 33 | — | — | — |
+| 03:39:41 | ~ | 7 | — | — | — |
+| 02:19:46 | 242 | 8 | 58 | 1097.1 | yes |
+
+## Rounds under the new setting
+
+| round (UTC) | ok/398 | 403 | network errors | elapsed s | budget hit |
+|---|---|---|---|---|---|
+| (to be filled) | | | | | |
