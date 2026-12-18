@@ -64,5 +64,19 @@ STAGGER_S is back to 0.15. Why the trade was refused:
 Accepted loss: the 403 wall on that one shared host, and the Cloudflare cluster. The page
 already tells the reader the truth with the honest line, and the next round recovers.
 
-Next check: the first ordinary round after the revert, to confirm we are back to the
-226-250s baseline.
+## Post-revert rounds (STAGGER_S = 0.15 again)
+
+| round (UTC) | ok/398 | 403 | network errors | elapsed s | budget hit |
+|---|---|---|---|---|---|
+| 06:27:36 | 392 | 3 | 2 | 381.1 | no |
+| 06:46:00 | 397 | 0 | 1 | 290.3 | no |
+
+The check the revert was meant to answer did not come out clean: two ordinary rounds after
+the revert took 381.1s and 290.3s, so the band did not narrow back to 226-250s. One round
+before the change also took 325.8s. What this says honestly: round time tracks the failure
+mix (403 retries, network errors, retry-pass work) at least as much as the stagger, and the
+"about 40% slower" figure came from comparing a single 358.5s round against a 226-250s
+sample. The revert still stands (Main's decision: the slower setting bought nothing it could
+prove, and it is not worth the risk), but the honest record is that this test did not
+establish causation in either direction. A clean test would need several rounds per setting
+with a comparable failure mix, which the day did not offer.
