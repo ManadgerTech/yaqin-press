@@ -80,3 +80,31 @@ sample. The revert still stands (Main's decision: the slower setting bought noth
 prove, and it is not worth the risk), but the honest record is that this test did not
 establish causation in either direction. A clean test would need several rounds per setting
 with a comparable failure mix, which the day did not offer.
+
+## Breaker and 403 (2026-12-18 09:10Z, Main's order)
+
+The round at 09:05:23Z published 159 of 397 (`partial_breaker`) with the circuit breaker
+tripped: 28 sources answered 403, elapsed 240.4s, the fetch budget was never hit, and the
+network retry pass never started (stopped=skipped_breaker with 783s left).
+
+**Correction to what I first reported:** I told Main the breaker fired "after a run of
+403s". Reading the code, that was wrong. `breaker_signal()` already returns False for an
+HTTPError 403 - the streak counts connection refused/reset, timeouts, 415 and 5xx, and
+never a 403. So the 403 wall did not trip the breaker, and the change Main approved (take
+403 out of the breaker streak) was already true in the code. I stated a cause I had not
+verified; the honest state is that the trip is unexplained.
+
+What is now true in the code (commit below), all measurement, no behaviour change except
+making the 403 exclusion explicit:
+
+- `breaker_signal()` returns False for any `HTTP Error 403`, with Main's order in the
+  comment. 415 and 5xx keep counting exactly as before, and real timeouts and connection
+  failures still trip the breaker.
+- The breaker remembers the hosts and the error class that tripped it, and logs them:
+  "circuit breaker hosts: <host> <- <error>; ...". Until now a trip could not be explained
+  after the fact - the guard-status file said only "circuit breaker fired".
+- guard-status gains `last_breaker` {fired, count, pauses, paused_s, hosts[]} and the http
+  wall now also records `5xx` and `415` ids, because both feed the breaker and neither was
+  visible anywhere before.
+
+The honest line is untouched: a round that publishes 159 says 159.
