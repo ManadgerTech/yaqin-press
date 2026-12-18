@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Yaqin Press aggregator: fetch RSS/Atom feeds -> data/articles.json. Stdlib only, free."""
-import json, re, hashlib, html, sys, time, random, threading, collections, urllib.request, concurrent.futures as cf
+import json, re, hashlib, html, sys, time, random, threading, queue, collections, urllib.request, concurrent.futures as cf
 import xml.etree.ElementTree as ET
 from email.utils import parsedate_to_datetime
 from datetime import datetime, timezone, timedelta
@@ -340,6 +340,9 @@ def fallback_images(arts,srcs):
             else: a["imgt"]="card"
 RETRY_CAP = 120                                      # shared retry budget across both pools; a 98-feed storm must not go two thirds unretried
 FETCH_BUDGET = 840                                   # hard wall clock for the fetch phase: past this the run stops fetching and publishes
+PRIMARY_FRACTION = 0.75                              # Main 2026-12-18 18:41Z: the primary fetch gets 70-75% of the budget and the rest belongs to retries - on 2026-12-18 18:37Z the pools ate the whole 840s and the retry pass retried 7 of 64 candidates
+PRIMARY_BUDGET = int(FETCH_BUDGET * PRIMARY_FRACTION)  # 630s: the pools stop taking new feeds here, keeping 210s for retries
+LIVE_RETRY_MAX = 80                                  # early retries are capped so a network storm cannot turn into a retry storm
 _retry_state = {"used": 0, "cap_hit": False, "skipped_cap": 0, "budget_hit": False, "skipped_budget": 0}
 _skipped_order = []
 _retry_lock = threading.Lock()
@@ -415,6 +418,54 @@ def stop_fetching():
 def mark_not_attempted(src):
     with _retry_lock:
         if len(_skipped_order) < 10: _skipped_order.append(src["id"])
+_primary_hit = {"hit": False, "at": 0.0}
+def past_primary():
+    if time.monotonic() - _fetch_start - _breaker["paused"] > PRIMARY_BUDGET:
+        _primary_hit["hit"] = True; _primary_hit["at"] = time.monotonic() - _fetch_start
+        return True
+    return False
+def stop_primary():
+    # the pools stop at the primary deadline; the retry machinery may keep going to the full FETCH_BUDGET
+    return _breaker["fired"] or past_primary()
+_live_q = queue.Queue()
+_live_stop = threading.Event()
+_live_lock = threading.Lock()
+_live = {"queued": 0, "retried": 0, "recovered": 0, "stopped": "", "started": 0.0}
+_live_done = {}      # sid -> result tuple from an early retry that succeeded (applied to res after the pools finish)
+_live_queued = set()  # sid already queued for an early retry (dedupe on offer)
+_live_tried = set()   # sid actually retried early: only then may the sequential pass skip it, so nothing is lost if the early worker stops
+def offer_live_retry(src, err):
+    # order of Main 2026-12-18 18:41Z: retry a network failure the moment it happens instead of after the pools finish
+    if not _net_only(err): return
+    sid = src["id"]
+    with _live_lock:
+        if sid in _live_queued: return
+        _live_queued.add(sid); _live["queued"] += 1
+    try: _live_q.put_nowait(sid)
+    except Exception: pass
+def _live_retry_loop(byid):
+    while True:
+        try: sid = _live_q.get(timeout=1.0)
+        except queue.Empty:
+            if _live_stop.is_set(): return
+            continue
+        if sid is None: return
+        if _breaker["fired"]:
+            _live["stopped"] = _live["stopped"] or "breaker"; return
+        if over_budget():
+            _live["stopped"] = _live["stopped"] or "budget"; return
+        with _live_lock:
+            if _live["retried"] >= LIVE_RETRY_MAX:
+                _live["stopped"] = _live["stopped"] or "cap"; return
+            _live_tried.add(sid)
+        time.sleep(1.0)          # one at a time and spaced: an early retry must not add to the burst that caused the failure
+        s = byid.get(sid)
+        if not s: continue
+        r = get(s)
+        with _live_lock:
+            _live["retried"] += 1
+            if r[2] is None:
+                _live_done[sid] = r; _live["recovered"] += 1
 def retryable(err):
     e = str(err or "")
     if not e: return False
@@ -439,22 +490,22 @@ def take_retry(src, err, wait=25):
     print(f"retry {src['name']} ({src['id']}): {err} - waited {wait}s", flush=True)
     return True
 def get_retry(src):
-    if stop_fetching(): mark_not_attempted(src); return src,[],(SKIP_ERR if _breaker["fired"] else SKIP_BUDGET)
+    if stop_primary(): mark_not_attempted(src); return src,[],(SKIP_ERR if _breaker["fired"] else SKIP_BUDGET)
     time.sleep(0.75)                                   # Google News: spaced out, Google 429s a burst
-    if stop_fetching(): mark_not_attempted(src); return src,[],(SKIP_ERR if _breaker["fired"] else SKIP_BUDGET)
+    if stop_primary(): mark_not_attempted(src); return src,[],(SKIP_ERR if _breaker["fired"] else SKIP_BUDGET)
     r=get(src)
     if retryable(r[2]) and take_retry(src, r[2], 25):
         time.sleep(25)
         if not stop_fetching(): r=get(src)             # one retry per feed: more than that starves the feeds never attempted
-    note_415(src, r[2])
+    note_415(src, r[2]); offer_live_retry(src, r[2])
     return r
 def get_direct(src):
-    if stop_fetching(): mark_not_attempted(src); return src,[],(SKIP_ERR if _breaker["fired"] else SKIP_BUDGET)
+    if stop_primary(): mark_not_attempted(src); return src,[],(SKIP_ERR if _breaker["fired"] else SKIP_BUDGET)
     r=get(src)
     if retryable(r[2]) and take_retry(src, r[2], 25):
         time.sleep(25)
         if not stop_fetching(): r=get(src)             # one retry per feed: more than that starves the feeds never attempted
-    note_415(src, r[2])
+    note_415(src, r[2]); offer_live_retry(src, r[2])
     return r
 def main():
     global _run_start, _fetch_start, _DNS_RESULT
@@ -484,15 +535,26 @@ def main():
     direct=sorted(direct,key=lambda s:0 if s["id"] in _first else 1)   # feeds skipped on the last budget go first
     gn=[s for s in active if s.get("mode")=="gnews"]
     res={}
+    _byid={s["id"]:s for s in active}
+    _live["started"]=time.monotonic()
+    _live_th=threading.Thread(target=_live_retry_loop,args=(_byid,),daemon=True); _live_th.start()
     with cf.ThreadPoolExecutor(6) as ex:          # direct feeds: 6 workers, small stagger (403 rate-limit fix 2026-12-16); back from the 4-worker A/B (2026-12-16 18:45Z): the URLError wall hit 4 workers too
         for r in ex.map(get_direct,direct): res[r[0]["id"]]=r
     with cf.ThreadPoolExecutor(2) as ex:
         for r in ex.map(get_retry,gn): res[r[0]["id"]]=r
+    _live_stop.set()
+    try: _live_q.put_nowait(None)
+    except Exception: pass
+    _live_th.join(timeout=45)
+    for _sid,_r in list(_live_done.items()): res[_sid]=_r    # an early retry that succeeded wins over the pool's failure entry
+    if _live["queued"]:
+        _lstop=(", stopped early: "+_live["stopped"]) if _live["stopped"] else ""
+        print(f"live retry: {_live['queued']} network failures retried as they happened, retried {_live['retried']}, recovered {_live['recovered']}{_lstop}", flush=True)
     # network-only retry pass (order of Main 2026-12-17 03:37Z): one retry per source, sequential - parallelism is what takes sites down.
     # One jittered wait at the start of the pass, not before every source: a 20-30s wait per source would eat the whole cap in waiting.
     # The queue is ordered by how many rounds each source has failed with a network error, so the time goes where recovery is likeliest.
     _netpass={"candidates":0,"retried":0,"recovered":0,"capped":False,"stopped":""}
-    _cand=[s for s in active if s["id"] in res and _net_only(res[s["id"]][2])]
+    _cand=[s for s in active if s["id"] in res and _net_only(res[s["id"]][2]) and s["id"] not in _live_tried]
     _cand.sort(key=lambda s:(-int(NETFAILS.get(s["id"],0) or 0), s["id"]))   # most-persistent failures first (order of Main 2026-12-17 03:38Z)
     _netpass["candidates"]=len(_cand)
     _passwait=random.uniform(20,30)
@@ -674,6 +736,8 @@ def main():
             _fh.append({"at":_gs["updated"],"reason":_flap_reason,"parse_skipped":_pn})   # Main 2026-12-17 15:07Z: every round where counting was skipped, with the reason
             _gs["flap_history"]=_fh[-20:]
         _gs["last_net_pass"]=_netpass
+        _gs["last_live_retry"]={"queued":_live["queued"],"retried":_live["retried"],"recovered":_live["recovered"],"stopped":_live["stopped"],
+                                "primary_capped":bool(_primary_hit["hit"]),"primary_budget_s":PRIMARY_BUDGET,"reserve_s":FETCH_BUDGET-PRIMARY_BUDGET}
         _gs["last_enrich_skipped"]=_enrich_skipped
         _gs["net_fail_top"]=sorted(((k,v) for k,v in NETFAILS.items()), key=lambda kv:-kv[1])[:5]
         _gs["last_http_wall"]={"503":_w503,"429":_w429,"403":_w403}
@@ -720,6 +784,9 @@ def main():
         print("circuit breaker hosts: "+"; ".join(f"{x['host']} <- {x['err']}" for x in (_breaker.get('hosts') or [])), flush=True)
     if _breaker["pauses"]:
         print(f"circuit breaker pauses: {_breaker['pauses']} x {BREAKER_PAUSE}s (fetch budget extended by {_breaker['paused']:.0f}s)", flush=True)
+    if _primary_hit["hit"]:
+        _pb=sum(1 for s in status.values() if s.get("error")==SKIP_BUDGET)
+        print(f"primary fetch capped at {PRIMARY_BUDGET}s ({int(PRIMARY_FRACTION*100)}% of the {FETCH_BUDGET}s budget): {_pb} feeds not attempted, {FETCH_BUDGET-PRIMARY_BUDGET}s kept for retries", flush=True)
     if _retry_state["budget_hit"]:
         skippedb=sum(1 for s in status.values() if s.get("error")==SKIP_BUDGET)
         print(f"fetch budget hit at {FETCH_BUDGET}s: {_retry_state['used']} retries used, {skippedb} feeds not fetched, {_retry_state['skipped_budget']} retries skipped, first not attempted: "+(", ".join(_skipped_order) or "-"), flush=True)
