@@ -445,11 +445,10 @@ def offer_live_retry(src, err):
     except Exception: pass
 def _live_retry_loop(byid):
     while True:
+        if _live_stop.is_set(): return
         try: sid = _live_q.get(timeout=1.0)
-        except queue.Empty:
-            if _live_stop.is_set(): return
-            continue
-        if sid is None: return
+        except queue.Empty: continue
+        if sid is None or _live_stop.is_set(): return
         if _breaker["fired"]:
             _live["stopped"] = _live["stopped"] or "breaker"; return
         if over_budget():
@@ -549,7 +548,9 @@ def main():
     for _sid,_r in list(_live_done.items()): res[_sid]=_r    # an early retry that succeeded wins over the pool's failure entry
     if _live["queued"]:
         _lstop=(", stopped early: "+_live["stopped"]) if _live["stopped"] else ""
-        print(f"live retry: {_live['queued']} network failures retried as they happened, retried {_live['retried']}, recovered {_live['recovered']}{_lstop}", flush=True)
+        _handed=max(0,_live["queued"]-_live["retried"])
+        print(f"live retry: {_live['queued']} network failures retried as they happened, retried {_live['retried']}, recovered {_live['recovered']}{_lstop}"
+              + (f", {_handed} handed to the sequential pass" if _handed else ""), flush=True)
     # network-only retry pass (order of Main 2026-12-17 03:37Z): one retry per source, sequential - parallelism is what takes sites down.
     # One jittered wait at the start of the pass, not before every source: a 20-30s wait per source would eat the whole cap in waiting.
     # The queue is ordered by how many rounds each source has failed with a network error, so the time goes where recovery is likeliest.
