@@ -349,7 +349,7 @@ BREAKER_MIN = 20                                     # 20 distinct hosts failing
 BREAKER_IGNORE = ("Network is unreachable", "Errno 101", "No route to host")   # per-host no-route/IPv6, not the runner's own network
 BREAKER_PAUSE = 60                                   # on a trip: wait this long, then continue the round instead of skipping the rest
 BREAKER_MAX_PAUSES = 3                               # at most 3 pauses per run, so the 25-minute job timeout is never at risk
-_breaker = {"fired": False, "count": 0, "elapsed": 0.0, "retries_skipped": 0, "pauses": 0, "paused": 0.0}
+_breaker = {"fired": False, "count": 0, "elapsed": 0.0, "retries_skipped": 0, "pauses": 0, "paused": 0.0, "hosts": []}   # hosts: the (host, error) pairs that tripped it - without them a trip is unexplainable after the fact (2026-12-18 09:05Z)
 _breaker_lock = threading.Lock()
 _conn_hosts = {}                                     # host -> last failure time inside the window
 _415 = {"n": 0, "hosts": {}, "seen": set()}
@@ -371,6 +371,7 @@ SKIP_BUDGET = "skipped: fetch budget reached"
 def breaker_signal(err):
     e = str(err or "")
     if any(x in e for x in BREAKER_IGNORE): return False        # a host with no route says nothing about the runner's network
+    if re.search(r"HTTP Error 403\b", e): return False   # Main 2026-12-18 09:10Z: a 403 is the site answering, not the network failing - it must never feed the breaker streak (415/5xx keep counting exactly as before)
     if "Errno 111" in e or "Connection refused" in e: return True
     if "Errno 104" in e or "Connection reset" in e: return True
     if "timed out" in e or "TimeoutError" in e: return True
@@ -384,9 +385,9 @@ def note_conn_fail(src, err):
     pause = False
     with _breaker_lock:
         if _breaker["fired"]: return
-        _conn_hosts[host] = now                              # one host counts once, however many attempts it costs
-        for h, ts in list(_conn_hosts.items()):
-            if now - ts > BREAKER_WINDOW: del _conn_hosts[h]
+        _conn_hosts[host] = (now, str(err or "")[:120])       # one host counts once, however many attempts it costs; keep the error so a trip can be explained
+        for h, v in list(_conn_hosts.items()):
+            if now - v[0] > BREAKER_WINDOW: del _conn_hosts[h]
         if len(_conn_hosts) >= BREAKER_MIN:
             if _breaker["pauses"] < BREAKER_MAX_PAUSES:
                 _breaker["pauses"] += 1; n = len(_conn_hosts); _conn_hosts.clear()
@@ -394,6 +395,7 @@ def note_conn_fail(src, err):
                 print(f"circuit breaker: {n} distinct hosts failing within a rolling {BREAKER_WINDOW}s - pausing {BREAKER_PAUSE}s then continuing the round (pause {_breaker['pauses']}/{BREAKER_MAX_PAUSES})", flush=True)
             else:
                 _breaker["fired"] = True; _breaker["count"] = len(_conn_hosts); _breaker["elapsed"] = now - _fetch_start
+                _breaker["hosts"] = sorted(({"host": h, "err": v[1]} for h, v in _conn_hosts.items()), key=lambda x: x["host"])[:30]
     if pause:
         time.sleep(BREAKER_PAUSE)                            # outside the lock: other workers keep going during the pause
 def note_415(src, err):
@@ -675,6 +677,10 @@ def main():
         _gs["last_enrich_skipped"]=_enrich_skipped
         _gs["net_fail_top"]=sorted(((k,v) for k,v in NETFAILS.items()), key=lambda kv:-kv[1])[:5]
         _gs["last_http_wall"]={"503":_w503,"429":_w429,"403":_w403}
+        _w5xx=sorted(k for k,st in status.items() if str(st.get("error") or "").startswith("HTTPError") and re.search(r"HTTP Error 5\d\d", str(st.get("error") or "")))
+        _w415=sorted(k for k,st in status.items() if str(st.get("error") or "").startswith("HTTPError") and "415" in str(st.get("error")))
+        _gs["last_http_wall"]["5xx"]=_w5xx; _gs["last_http_wall"]["415"]=_w415   # both feed the breaker, so a trip must never be invisible again
+        _gs["last_breaker"]={"fired":bool(_breaker["fired"]),"count":_breaker["count"],"pauses":_breaker["pauses"],"paused_s":round(_breaker["paused"],1),"hosts":_breaker.get("hosts") or []}
         _gs["last_dns"]=_DNS_RESULT   # Main 2026-12-17 17:44Z: resolver answer at the moment of failure, and whether the failures clustered
         if _DNS_RESULT.get("samples") or _DNS_RESULT.get("during"):
             _dh=_gs.get("dns_history") or []   # keep the last 10 rounds that had network failures: the next round used to overwrite the evidence within minutes
@@ -711,6 +717,7 @@ def main():
     if _breaker["fired"]:
         skipped=sum(1 for s in status.values() if s.get("error")==SKIP_ERR)
         print(f"circuit breaker: {_breaker['count']} distinct hosts failing within a rolling {BREAKER_WINDOW}s (tripped at {_breaker['elapsed']:.0f}s) - fetching stopped, {skipped} feeds not fetched, {_breaker['retries_skipped']} retries skipped", flush=True)
+        print("circuit breaker hosts: "+"; ".join(f"{x['host']} <- {x['err']}" for x in (_breaker.get('hosts') or [])), flush=True)
     if _breaker["pauses"]:
         print(f"circuit breaker pauses: {_breaker['pauses']} x {BREAKER_PAUSE}s (fetch budget extended by {_breaker['paused']:.0f}s)", flush=True)
     if _retry_state["budget_hit"]:
