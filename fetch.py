@@ -136,7 +136,7 @@ def _dns_report():
 def get(src):
     for a in range(2):
         if a and stop_fetching(): break             # the network is gone: do not spend a second attempt
-        time.sleep(STAGGER_S)                       # stagger: 400 feeds from one IP otherwise look like a burst; 0.15 -> 0.35 on Main's order 2026-12-18 05:00Z (pacing test against the 33-domain 403 wall)
+        time.sleep(STAGGER_S)                       # stagger: 400 feeds from one IP otherwise look like a burst; pacing test 2026-12-18: 0.15 -> 0.35 was reverted the same morning (see data/pacing-test-2026-12-18.md)
         req=urllib.request.Request(src["url"],headers=feed_headers(src))
         try:
             with urllib.request.urlopen(req,timeout=SLOW_FETCH.get(src["id"],FETCH_TIMEOUT)) as r: return src,parse_feed(r.read(),src),None
@@ -355,7 +355,7 @@ _conn_hosts = {}                                     # host -> last failure time
 _415 = {"n": 0, "hosts": {}, "seen": set()}
 _415_lock = threading.Lock()
 _fetch_start = 0.0
-STAGGER_S = 0.35                                   # per-request stagger before each fetch (Main's pacing test 2026-12-18 05:00Z: was a hard-coded 0.15; one change at a time, worker count untouched)
+STAGGER_S = 0.15                                   # per-request stagger before each fetch; pacing test 2026-12-18 05:00Z raised it to 0.35 and REVERTED at 06:05Z on Main's order: ordinary rounds went 226-250s -> 358s (~40% slower) and a storm round published only 295/398 with 29 feeds never attempted. See data/pacing-test-2026-12-18.md
 NET_PASS_CAP = 600                                  # whole sequential retry pass for network-only failures (order of Main 2026-12-17 03:37Z, raised from 150 at 03:38Z: 150s only reached ~16 sources)
 NET_PASS_MIN_BUDGET = 90                            # never start the pass with less than this left in the fetch budget (Main 2026-12-17 06:45Z): waiting 25s and retrying nothing is the worst of both
 ENRICH_DEADLINE = 1200                            # if the fetch phase already took this long, skip enrichment and publish (Main 2026-12-17 06:47Z): worst case must stay clear of the 25-min job timeout
