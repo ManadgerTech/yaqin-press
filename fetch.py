@@ -340,8 +340,11 @@ def fallback_images(arts,srcs):
             else: a["imgt"]="card"
 RETRY_CAP = 120                                      # shared retry budget across both pools; a 98-feed storm must not go two thirds unretried
 FETCH_BUDGET = 840                                   # hard wall clock for the fetch phase: past this the run stops fetching and publishes
-PRIMARY_FRACTION = 0.75                              # Main 2026-12-18 18:41Z: the primary fetch gets 70-75% of the budget and the rest belongs to retries - on 2026-12-18 18:37Z the pools ate the whole 840s and the retry pass retried 7 of 64 candidates
-PRIMARY_BUDGET = int(FETCH_BUDGET * PRIMARY_FRACTION)  # 630s: the pools stop taking new feeds here, keeping 210s for retries
+# Main 2026-12-19 00:25Z: a source never asked is a hole in the product, a source asked twice is a luxury. First attempts now own the
+# whole 840s and retries live on whatever is left. The 630s first-attempt cap of 2026-12-18 18:41Z is gone: on the 00:15Z round it
+# stopped the pools with 41 sources never attempted while 29 retries ran - exactly the trade Main refused.
+PRIMARY_BUDGET = FETCH_BUDGET
+PRIMARY_FRACTION = PRIMARY_BUDGET / FETCH_BUDGET
 LIVE_RETRY_MAX = 80                                  # early retries are capped so a network storm cannot turn into a retry storm
 _retry_state = {"used": 0, "cap_hit": False, "skipped_cap": 0, "budget_hit": False, "skipped_budget": 0}
 _skipped_order = []
@@ -434,10 +437,17 @@ _live = {"queued": 0, "retried": 0, "recovered": 0, "stopped": "", "started": 0.
 _live_done = {}      # sid -> result tuple from an early retry that succeeded (applied to res after the pools finish)
 _live_closed = {"closed": False, "frozen": False}   # closed: the pools have finished, so an empty queue means done; frozen: main has read the recoveries, stop writing
 _live_queued = set()  # sid already queued for an early retry (dedupe on offer)
+_first_done = threading.Event()   # set the moment both pools have finished: only then may a retry start (Main 2026-12-19 00:25Z)
 _live_tried = set()   # sid actually retried early: only then may the sequential pass skip it, so nothing is lost if the early worker stops
+def _queue_eligible(err):
+    # what a retry may touch, unchanged in substance: network-only failures, plus the two classes where the host itself asks us to come
+    # back (415 media-type rejection, 429 rate limit). 403/404/500/ParseError stay out: a verdict is not weather.
+    if _net_only(err): return True
+    return bool(re.search(r"HTTP Error (415|429)\b", str(err or "")))
 def offer_live_retry(src, err):
-    # order of Main 2026-12-18 18:41Z: retry a network failure the moment it happens instead of after the pools finish
-    if not _net_only(err): return
+    # order of Main 2026-12-18 18:41Z + 2026-12-19 00:25Z: the failures of this round are queued as they happen, and the queue drains
+    # once every source has had its one attempt (see _first_done), so a retry can never take the slot of a source never asked.
+    if not _queue_eligible(err): return
     sid = src["id"]
     with _live_lock:
         if sid in _live_queued: return
@@ -449,6 +459,9 @@ def _live_retry_loop(byid):
     # not to the end of the pools - the reserve exists so a wave's failures get retried, not to sit idle.
     while True:
         if _live_stop.is_set(): return
+        if not _first_done.is_set():                 # Main 2026-12-19 00:25Z: no retry while a source has not been asked once
+            if _live_closed["closed"]: return
+            time.sleep(0.5); continue
         try: sid = _live_q.get(timeout=1.0)
         except queue.Empty:
             if _live_closed["closed"]: return
@@ -497,18 +510,12 @@ def get_retry(src):
     if stop_primary(): mark_not_attempted(src); return src,[],(SKIP_ERR if _breaker["fired"] else SKIP_BUDGET)
     time.sleep(0.75)                                   # Google News: spaced out, Google 429s a burst
     if stop_primary(): mark_not_attempted(src); return src,[],(SKIP_ERR if _breaker["fired"] else SKIP_BUDGET)
-    r=get(src)
-    if retryable(r[2]) and take_retry(src, r[2], 25):
-        time.sleep(25)
-        if not stop_fetching(): r=get(src)             # one retry per feed: more than that starves the feeds never attempted
+    r=get(src)                                        # exactly one attempt: see get_direct
     note_415(src, r[2]); offer_live_retry(src, r[2])
     return r
 def get_direct(src):
     if stop_primary(): mark_not_attempted(src); return src,[],(SKIP_ERR if _breaker["fired"] else SKIP_BUDGET)
-    r=get(src)
-    if retryable(r[2]) and take_retry(src, r[2], 25):
-        time.sleep(25)
-        if not stop_fetching(): r=get(src)             # one retry per feed: more than that starves the feeds never attempted
+    r=get(src)                                        # exactly one attempt: a retry here would hold a pool slot a source never asked needs
     note_415(src, r[2]); offer_live_retry(src, r[2])
     return r
 def main():
@@ -546,6 +553,8 @@ def main():
         for r in ex.map(get_direct,direct): res[r[0]["id"]]=r
     with cf.ThreadPoolExecutor(2) as ex:
         for r in ex.map(get_retry,gn): res[r[0]["id"]]=r
+    _first_attempts_s=time.monotonic()-_fetch_start-_breaker["paused"]
+    _first_done.set()                    # every source has now been asked once: the retry queue may start spending what is left
     _live_closed["closed"]=True          # no more failures will be queued: an empty queue now means done
     _join_for=max(0.0, FETCH_BUDGET - (time.monotonic()-_fetch_start-_breaker["paused"])) + 60
     _live_th.join(timeout=_join_for)     # bounded by the fetch budget, so this can never outrun the round
@@ -732,6 +741,8 @@ def main():
     _network_flap=bool(_flap_reason)   # Main 2026-12-17 15:07Z: the breaker firing is stronger evidence of a wave than a counter that only counts what it managed to classify; a flap round must not park healthy feeds for 24h
     # guard status: a small record of every hold so we can see how often the guard held (order 2026-12-16 16:52Z)
     try:
+        _not_attempted=sum(1 for s in status.values() if s.get("error") in (SKIP_BUDGET, SKIP_ERR))
+        _reserve_s=int(max(0, FETCH_BUDGET-_first_attempts_s))
         _gp="data/guard-status.json"
         try: _gs=json.load(open(_gp))
         except Exception: _gs={"holds":[]}
@@ -750,7 +761,8 @@ def main():
             _gs["flap_history"]=_fh[-20:]
         _gs["last_net_pass"]=_netpass
         _gs["last_live_retry"]={"queued":_live["queued"],"retried":_live["retried"],"recovered":_live["recovered"],"stopped":_live["stopped"],
-                                "primary_capped":bool(_primary_hit["hit"]),"primary_budget_s":PRIMARY_BUDGET,"reserve_s":FETCH_BUDGET-PRIMARY_BUDGET}
+                                "primary_capped":bool(_not_attempted),"primary_budget_s":PRIMARY_BUDGET,"reserve_s":_reserve_s,
+                                "not_attempted":_not_attempted,"first_attempts_s":round(_first_attempts_s,1)}
         _gs["last_enrich_skipped"]=_enrich_skipped
         _gs["net_fail_top"]=sorted(((k,v) for k,v in NETFAILS.items()), key=lambda kv:-kv[1])[:5]
         _gs["last_http_wall"]={"503":_w503,"429":_w429,"403":_w403}
@@ -799,7 +811,9 @@ def main():
         print(f"circuit breaker pauses: {_breaker['pauses']} x {BREAKER_PAUSE}s (fetch budget extended by {_breaker['paused']:.0f}s)", flush=True)
     if _primary_hit["hit"]:
         _pb=sum(1 for s in status.values() if s.get("error")==SKIP_BUDGET)
-        print(f"primary fetch capped at {PRIMARY_BUDGET}s ({int(PRIMARY_FRACTION*100)}% of the {FETCH_BUDGET}s budget): {_pb} feeds not attempted, {FETCH_BUDGET-PRIMARY_BUDGET}s kept for retries", flush=True)
+        print(f"first attempts ran to the {FETCH_BUDGET}s ceiling: {_pb} feeds never asked, nothing left for retries (first attempts outrank retries - Main 2026-12-19 00:25Z)", flush=True)
+    else:
+        print(f"first attempts finished in {int(_first_attempts_s)}s with 0 feeds never asked; {int(max(0,FETCH_BUDGET-_first_attempts_s))}s left for retries", flush=True)
     if _retry_state["budget_hit"]:
         skippedb=sum(1 for s in status.values() if s.get("error")==SKIP_BUDGET)
         print(f"fetch budget hit at {FETCH_BUDGET}s: {_retry_state['used']} retries used, {skippedb} feeds not fetched, {_retry_state['skipped_budget']} retries skipped, first not attempted: "+(", ".join(_skipped_order) or "-"), flush=True)
