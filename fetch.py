@@ -374,26 +374,43 @@ STAGGER_S = 0.15                                   # per-request stagger before 
 NET_PASS_CAP = 600                                  # whole sequential retry pass for network-only failures (order of Main 2026-12-17 03:37Z, raised from 150 at 03:38Z: 150s only reached ~16 sources)
 NET_PASS_MIN_BUDGET = 90                            # never start the pass with less than this left in the fetch budget (Main 2026-12-17 06:45Z): waiting 25s and retrying nothing is the worst of both
 RUNNER_CUT_STREAK = 8                               # order of Main 2026-12-19 08:21Z: this many consecutive Errno 101 across unrelated hosts inside RUNNER_CUT_WINDOW means the runner's own path is cut, not the hosts
-RUNNER_CUT_WINDOW = 120                             # the streak only counts 101s that follow each other inside this many seconds
-_runner_cut = {"tripped": False, "streak": 0, "hosts": [], "at": 0.0}
+RUNNER_CUT_WINDOW = 120                             # the 101 streak only counts events that follow each other inside this many seconds
+CUT_415_WINDOW = 60                                 # order of Main 2026-12-19 10:13Z: a 415 is the second signature of the same egress fault, and eight of them across eight domains inside a minute trip the same cut-off
+_runner_cut = {"tripped": False, "which": "", "streak": 0, "hosts": [], "at": 0.0,
+               "s101": {"streak": 0, "hosts": [], "at": 0.0},
+               "s415": {"streak": 0, "hosts": [], "at": 0.0}}
 _runner_cut_lock = threading.Lock()
 def _is_101(err):
     return "Errno 101" in str(err or "")
+def _is_415(err):
+    return "HTTP Error 415" in str(err or "")
+def _sig(err):
+    if _is_101(err): return "101"
+    if _is_415(err): return "415"
+    return ""                                       # success, timeout, parse, 403, 5xx: a genuinely different thing
 def _host_of(src):
     return urllib.parse.urlsplit(src.get("url", "")).netloc or src.get("id", "?")
-def note_101(host, err):
-    # returns True the moment the run looks cut off from the network: the caller then stops retrying instead of spending the budget on a dead path
+def note_signal(host, err):
+    # order of Main 2026-12-19 08:21Z + 10:13Z. Two counters, one per signature of the same egress fault:
+    # a 101 never resets the 415 counter and a 415 never resets the 101 counter; a timeout (or any other answer)
+    # resets both, because it is a different thing. Either counter reaching 8 distinct hosts inside its window
+    # means the run is cut off, and the caller stops retrying instead of spending the budget on a dead path.
     if _runner_cut["tripped"]: return True
     now = time.monotonic()
+    sig = _sig(err)
     with _runner_cut_lock:
-        if not _is_101(err):
-            _runner_cut["streak"] = 0; _runner_cut["hosts"] = []; _runner_cut["at"] = 0.0
-            return False
-        if not _runner_cut["at"] or now - _runner_cut["at"] > RUNNER_CUT_WINDOW:
-            _runner_cut["streak"] = 0; _runner_cut["hosts"] = []
-        _runner_cut["streak"] += 1; _runner_cut["hosts"].append(host); _runner_cut["at"] = now
-        if _runner_cut["streak"] >= RUNNER_CUT_STREAK and len(set(_runner_cut["hosts"])) >= RUNNER_CUT_STREAK:
-            _runner_cut["tripped"] = True
+        for key, mine, window in (("s101", "101", RUNNER_CUT_WINDOW), ("s415", "415", CUT_415_WINDOW)):
+            st = _runner_cut[key]
+            if sig == mine:
+                if not st["at"] or now - st["at"] > window:
+                    st["streak"] = 0; st["hosts"] = []
+                st["streak"] += 1; st["hosts"].append(host); st["at"] = now
+                if st["streak"] >= RUNNER_CUT_STREAK and len(set(st["hosts"])) >= RUNNER_CUT_STREAK:
+                    _runner_cut["tripped"] = True; _runner_cut["which"] = mine
+                    _runner_cut["streak"] = st["streak"]; _runner_cut["hosts"] = list(st["hosts"]); _runner_cut["at"] = st["at"]
+                    return True
+            elif sig == "":
+                st["streak"] = 0; st["hosts"] = []; st["at"] = 0.0
         return _runner_cut["tripped"]
 ENRICH_DEADLINE = 1200                            # if the fetch phase already took this long, skip enrichment and publish (Main 2026-12-17 06:47Z): worst case must stay clear of the 25-min job timeout
 def _net_only(err):
@@ -510,7 +527,7 @@ def _live_retry_loop(byid):
         s = byid.get(sid)
         if not s: continue
         r = get(s)
-        if note_101(_host_of(s), r[2]):
+        if note_signal(_host_of(s), r[2]):
             with _live_lock: _live["stopped"] = _live["stopped"] or "runner_cut_off"
             return
         with _live_lock:
@@ -631,18 +648,18 @@ def main():
                 _netpass["capped"]=True; _netpass["stopped"]=("breaker" if _breaker["fired"] else "budget"); break
             r=get(s); _netpass["retried"]+=1
             if r[2] is None: res[s["id"]]=r; _netpass["recovered"]+=1
-            if note_101(_host_of(s), r[2]):
+            if note_signal(_host_of(s), r[2]):
                 _netpass["stopped"]="runner_cut_off"; break
     if _cand:
         if _netpass["stopped"]=="cap": _stopmsg=", stopped at the %ds cap"%NET_PASS_CAP
         elif _netpass["stopped"]=="skipped_no_budget": _stopmsg=", skipped_no_budget: only %ds of fetch budget left (<%ds)"%(int(_netpass["budget_left"] or 0),NET_PASS_MIN_BUDGET)
         elif _netpass["stopped"]=="skipped_breaker": _stopmsg=", skipped_breaker: circuit breaker fired"
-        elif _netpass["stopped"]=="runner_cut_off": _stopmsg=", stopped early: runner cut off (%d consecutive Errno 101 across %d hosts)"%(_runner_cut["streak"],len(set(_runner_cut["hosts"])))
+        elif _netpass["stopped"]=="runner_cut_off": _stopmsg=", stopped early: runner cut off (%d consecutive %s across %d hosts)"%(_runner_cut["streak"],_runner_cut["which"],len(set(_runner_cut["hosts"])))
         elif _netpass["stopped"]: _stopmsg=", stopped early: "+_netpass["stopped"]
         else: _stopmsg=""
         print(f"network retry pass: {_netpass['candidates']} network-only failures, retried {_netpass['retried']}, recovered {_netpass['recovered']}"+_stopmsg, flush=True)
     if _runner_cut["tripped"]:
-        print("runner cut off: %d consecutive Errno 101 across %d unrelated hosts inside %ss - stopped the retries; the next scheduled run does the work" % (_runner_cut["streak"], len(set(_runner_cut["hosts"])), RUNNER_CUT_WINDOW), flush=True)
+        print("runner cut off: %d consecutive %s across %d unrelated hosts inside %ss - stopped the retries; the next scheduled run does the work" % (_runner_cut["streak"], _runner_cut["which"], len(set(_runner_cut["hosts"])), CUT_415_WINDOW if _runner_cut["which"]=="415" else RUNNER_CUT_WINDOW), flush=True)
     # DNS evidence for the wave (Main 2026-12-17 17:44Z): the moment-of-failure probes, plus a plain resolution test run right now.
     _dns_base=[]
     for f,h in zip(_DNS_BASE_F,DNS_REF_HOSTS):
@@ -801,7 +818,7 @@ def main():
             _gs["flap_history"]=_fh[-20:]
         _netpass["runner_cut"]=bool(_runner_cut["tripped"])
         _gs["last_net_pass"]=_netpass
-        _gs["last_runner_cut"]={"tripped":bool(_runner_cut["tripped"]),"streak":_runner_cut["streak"],"hosts":len(set(_runner_cut["hosts"])),"window_s":RUNNER_CUT_WINDOW,"at_s":round(max(0.0,_runner_cut["at"]-_run_start),1) if _runner_cut["at"] else None}
+        _gs["last_runner_cut"]={"tripped":bool(_runner_cut["tripped"]),"which":_runner_cut["which"],"streak":_runner_cut["streak"],"hosts":len(set(_runner_cut["hosts"])),"window_s":(CUT_415_WINDOW if _runner_cut["which"]=="415" else RUNNER_CUT_WINDOW),"at_s":round(max(0.0,_runner_cut["at"]-_run_start),1) if _runner_cut["at"] else None,"streak_101":_runner_cut["s101"]["streak"],"streak_415":_runner_cut["s415"]["streak"]}
         _gs["last_live_retry"]={"queued":_live["queued"],"retried":_live["retried"],"recovered":_live["recovered"],"stopped":_live["stopped"],
                                 "primary_capped":bool(_not_attempted),"primary_budget_s":PRIMARY_BUDGET,"reserve_s":_reserve_s,
                                 "not_attempted":_not_attempted,"first_attempts_s":round(_first_attempts_s,1)}
