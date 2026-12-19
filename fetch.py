@@ -376,9 +376,9 @@ NET_PASS_MIN_BUDGET = 90                            # never start the pass with 
 RUNNER_CUT_STREAK = 8                               # order of Main 2026-12-19 08:21Z: this many consecutive Errno 101 across unrelated hosts inside RUNNER_CUT_WINDOW means the runner's own path is cut, not the hosts
 RUNNER_CUT_WINDOW = 120                             # the 101 streak only counts events that follow each other inside this many seconds
 CUT_415_WINDOW = 60                                 # order of Main 2026-12-19 10:13Z: a 415 is the second signature of the same egress fault, and eight of them across eight domains inside a minute trip the same cut-off
-_runner_cut = {"tripped": False, "which": "", "streak": 0, "hosts": [], "at": 0.0,
-               "s101": {"streak": 0, "hosts": [], "at": 0.0},
-               "s415": {"streak": 0, "hosts": [], "at": 0.0}}
+_runner_cut = {"tripped": False, "which": "", "streak": 0, "hosts": [], "at": 0.0, "events": 0,
+               "s101": {"ev": [], "hosts": 0},
+               "s415": {"ev": [], "hosts": 0}}
 _runner_cut_lock = threading.Lock()
 def _is_101(err):
     return "Errno 101" in str(err or "")
@@ -391,27 +391,33 @@ def _sig(err):
 def _host_of(src):
     return urllib.parse.urlsplit(src.get("url", "")).netloc or src.get("id", "?")
 def note_signal(host, err):
-    # order of Main 2026-12-19 08:21Z + 10:13Z. Two counters, one per signature of the same egress fault:
-    # a 101 never resets the 415 counter and a 415 never resets the 101 counter; a timeout (or any other answer)
-    # resets both, because it is a different thing. Either counter reaching 8 distinct hosts inside its window
-    # means the run is cut off, and the caller stops retrying instead of spending the budget on a dead path.
+    # orders of Main 2026-12-19 08:21Z, 10:13Z and 11:09Z. A wave is not eight failures in a row: it is a stream of
+    # different domains alternating two signatures, so each signature counts DISTINCT DOMAINS inside its own window,
+    # whatever is interleaved between them. A 101 never resets the 415 window and a 415 never resets the 101 window;
+    # a timeout, a ParseError, a 403, a 5xx or a success clears both, because it is a different thing.
+    # Eight distinct domains on one signature inside the window means the run is cut off, and the caller stops
+    # retrying instead of spending the budget on a dead path.
     if _runner_cut["tripped"]: return True
     now = time.monotonic()
     sig = _sig(err)
     with _runner_cut_lock:
-        for key, mine, window in (("s101", "101", RUNNER_CUT_WINDOW), ("s415", "415", CUT_415_WINDOW)):
-            st = _runner_cut[key]
-            if sig == mine:
-                if not st["at"] or now - st["at"] > window:
-                    st["streak"] = 0; st["hosts"] = []
-                st["streak"] += 1; st["hosts"].append(host); st["at"] = now
-                if st["streak"] >= RUNNER_CUT_STREAK and len(set(st["hosts"])) >= RUNNER_CUT_STREAK:
-                    _runner_cut["tripped"] = True; _runner_cut["which"] = mine
-                    _runner_cut["streak"] = st["streak"]; _runner_cut["hosts"] = list(st["hosts"]); _runner_cut["at"] = st["at"]
-                    return True
-            elif sig == "":
-                st["streak"] = 0; st["hosts"] = []; st["at"] = 0.0
-        return _runner_cut["tripped"]
+        if sig == "":                                   # a genuinely different answer: both windows start over
+            for key in ("s101", "s415"):
+                _runner_cut[key]["ev"] = []; _runner_cut[key]["hosts"] = 0
+            return False
+        key, window = ("s101", RUNNER_CUT_WINDOW) if sig == "101" else ("s415", CUT_415_WINDOW)
+        st = _runner_cut[key]
+        st["ev"] = [e for e in st["ev"] if now - e[0] <= window]
+        st["ev"].append((now, host))
+        hosts = set(e[1] for e in st["ev"])
+        st["hosts"] = len(hosts)
+        if len(hosts) >= RUNNER_CUT_STREAK:
+            _runner_cut["tripped"] = True; _runner_cut["which"] = sig
+            _runner_cut["streak"] = len(hosts); _runner_cut["hosts"] = sorted(hosts)
+            _runner_cut["at"] = now; _runner_cut["events"] = len(st["ev"])
+            return True
+        return False
+
 ENRICH_DEADLINE = 1200                            # if the fetch phase already took this long, skip enrichment and publish (Main 2026-12-17 06:47Z): worst case must stay clear of the 25-min job timeout
 def _net_only(err):
     # a source that failed because the runner lost the network, not because the source answered badly
@@ -654,12 +660,12 @@ def main():
         if _netpass["stopped"]=="cap": _stopmsg=", stopped at the %ds cap"%NET_PASS_CAP
         elif _netpass["stopped"]=="skipped_no_budget": _stopmsg=", skipped_no_budget: only %ds of fetch budget left (<%ds)"%(int(_netpass["budget_left"] or 0),NET_PASS_MIN_BUDGET)
         elif _netpass["stopped"]=="skipped_breaker": _stopmsg=", skipped_breaker: circuit breaker fired"
-        elif _netpass["stopped"]=="runner_cut_off": _stopmsg=", stopped early: runner cut off (%d consecutive %s across %d hosts)"%(_runner_cut["streak"],_runner_cut["which"],len(set(_runner_cut["hosts"])))
+        elif _netpass["stopped"]=="runner_cut_off": _stopmsg=", stopped early: runner cut off (%d distinct domains answering %s inside the window)"%(_runner_cut["streak"],_runner_cut["which"])
         elif _netpass["stopped"]: _stopmsg=", stopped early: "+_netpass["stopped"]
         else: _stopmsg=""
         print(f"network retry pass: {_netpass['candidates']} network-only failures, retried {_netpass['retried']}, recovered {_netpass['recovered']}"+_stopmsg, flush=True)
     if _runner_cut["tripped"]:
-        print("runner cut off: %d consecutive %s across %d unrelated hosts inside %ss - stopped the retries; the next scheduled run does the work" % (_runner_cut["streak"], _runner_cut["which"], len(set(_runner_cut["hosts"])), CUT_415_WINDOW if _runner_cut["which"]=="415" else RUNNER_CUT_WINDOW), flush=True)
+        print("runner cut off: %d distinct domains answered %s inside %ss (%d events) - stopped the retries; the next scheduled run does the work" % (_runner_cut["streak"], _runner_cut["which"], CUT_415_WINDOW if _runner_cut["which"]=="415" else RUNNER_CUT_WINDOW, _runner_cut["events"]), flush=True)
     # DNS evidence for the wave (Main 2026-12-17 17:44Z): the moment-of-failure probes, plus a plain resolution test run right now.
     _dns_base=[]
     for f,h in zip(_DNS_BASE_F,DNS_REF_HOSTS):
@@ -818,7 +824,7 @@ def main():
             _gs["flap_history"]=_fh[-20:]
         _netpass["runner_cut"]=bool(_runner_cut["tripped"])
         _gs["last_net_pass"]=_netpass
-        _gs["last_runner_cut"]={"tripped":bool(_runner_cut["tripped"]),"which":_runner_cut["which"],"streak":_runner_cut["streak"],"hosts":len(set(_runner_cut["hosts"])),"window_s":(CUT_415_WINDOW if _runner_cut["which"]=="415" else RUNNER_CUT_WINDOW),"at_s":round(max(0.0,_runner_cut["at"]-_run_start),1) if _runner_cut["at"] else None,"streak_101":_runner_cut["s101"]["streak"],"streak_415":_runner_cut["s415"]["streak"]}
+        _gs["last_runner_cut"]={"tripped":bool(_runner_cut["tripped"]),"which":_runner_cut["which"],"domains":_runner_cut["streak"],"events":_runner_cut["events"],"window_s":(CUT_415_WINDOW if _runner_cut["which"]=="415" else RUNNER_CUT_WINDOW),"at_s":round(max(0.0,_runner_cut["at"]-_run_start),1) if _runner_cut["at"] else None,"hosts_101":_runner_cut["s101"]["hosts"],"hosts_415":_runner_cut["s415"]["hosts"],"hosts":_runner_cut["hosts"][:20]}
         _gs["last_live_retry"]={"queued":_live["queued"],"retried":_live["retried"],"recovered":_live["recovered"],"stopped":_live["stopped"],
                                 "primary_capped":bool(_not_attempted),"primary_budget_s":PRIMARY_BUDGET,"reserve_s":_reserve_s,
                                 "not_attempted":_not_attempted,"first_attempts_s":round(_first_attempts_s,1)}
