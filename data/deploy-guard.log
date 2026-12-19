@@ -1,1 +1,2 @@
 first_bad=2026-12-13T21:47:32Z trigger=manual_repair code_before=200 size_before=0 action=pages/builds rebuild_http=201 recovered=yes size_after=85467 blank_s=715
+2026-12-19T17:12:00Z change=pages_guard_lag_fail_threshold old=1200s new=2400s order=Main_2026-12-19T17:11Z reason="wave rounds make Pages build late; run 685 failed at lag 1535s while the site and the refresh were healthy; a false alarm devalues the real one; 40 minutes still catches a real stop" run=685
