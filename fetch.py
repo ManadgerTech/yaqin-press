@@ -133,6 +133,9 @@ def _dns_report():
         v="spread: %d resolved (%d distinct addresses), %d failed"%(len(ok),len(addrs),len(bad))
     return {"samples":s,"verdict":v,"distinct_addrs":len(addrs),"shared_addrs":shared[:3],"resolved":len(ok),"failed":len(bad),"pending":len(pend)}
 
+_fail_ts = {}          # sid -> (seconds since fetch start, error) at the FIRST time this source failed in the round (Main 2026-12-19 06:44Z:
+                       # without it a wave can only be described by its end state, and "did the shared host fail all at once or over minutes" is unanswerable)
+_fail_ts_lock = threading.Lock()
 def get(src, tries=2):
     # Main 2026-12-19 01:44Z: the first-attempt phase makes ONE real network call per source (tries=1) - a blind second attempt
     # 8s later against a host cluster that is still angry buys almost nothing and eats the retry window. The answer-class retries
@@ -146,6 +149,8 @@ def get(src, tries=2):
             with urllib.request.urlopen(req,timeout=SLOW_FETCH.get(src["id"],FETCH_TIMEOUT)) as r: return src,parse_feed(r.read(),src),None
         except Exception as e:
             err=f"{type(e).__name__}: {e}"; note_conn_fail(src, err)
+            with _fail_ts_lock:
+                _fail_ts.setdefault(src["id"], (round(time.monotonic()-_fetch_start,1), err[:70]))
             if "415" in str(e):
                 # some hosts reject the feed Accept header: retry the same URL once with a plain Accept
                 try:
@@ -769,6 +774,7 @@ def main():
                                 "not_attempted":_not_attempted,"first_attempts_s":round(_first_attempts_s,1)}
         _gs["last_enrich_skipped"]=_enrich_skipped
         _gs["net_fail_top"]=sorted(((k,v) for k,v in NETFAILS.items()), key=lambda kv:-kv[1])[:5]
+        _gs["last_fail_timing"]=[{"id":k,"t":v[0],"err":v[1]} for k,v in sorted(_fail_ts.items(), key=lambda kv:kv[1][0])][:120]
         _gs["last_http_wall"]={"503":_w503,"429":_w429,"403":_w403}
         _w5xx=sorted(k for k,st in status.items() if str(st.get("error") or "").startswith("HTTPError") and re.search(r"HTTP Error 5\d\d", str(st.get("error") or "")))
         _w415=sorted(k for k,st in status.items() if str(st.get("error") or "").startswith("HTTPError") and "415" in str(st.get("error")))
@@ -827,7 +833,15 @@ def main():
     if _retry_state["cap_hit"]:
         print(f"retry cap reached: {_retry_state['used']} retries used, {_retry_state['skipped_cap']} feeds went unretried", flush=True)
     for k,s in status.items():
-        if not s["ok"]: print("FAIL",k,s["error"])
+        if not s["ok"]:
+            _t=_fail_ts.get(k)
+            print("FAIL",k,s["error"], ("t=%ss"%_t[0]) if _t else "t=?", flush=True)
+    # HTTP wall timing (Main 2026-12-19 06:44Z): every source that answered 4xx/5xx, in the order it answered, with the second it answered
+    _wall_t=sorted(((v[0],k,v[1]) for k,v in _fail_ts.items() if re.search(r"HTTP Error [45]\d\d", v[1])), key=lambda x:(x[0],x[1]))
+    if _wall_t:
+        _first=_wall_t[0][0]; _last=_wall_t[-1][0]
+        print("fail timing: %d sources answered 4xx/5xx between t=%ss and t=%ss (spread %ss): "%(len(_wall_t),_first,_last,round(_last-_first,1))
+              + ", ".join("%s@%ss"%(_sid,_t) for _t,_sid,_e in _wall_t[:60]), flush=True)
     for k,s in status.items():
         e=str(s.get("error") or "")
         if s["ok"]:
