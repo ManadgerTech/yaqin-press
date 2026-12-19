@@ -376,9 +376,9 @@ NET_PASS_MIN_BUDGET = 90                            # never start the pass with 
 RUNNER_CUT_STREAK = 8                               # order of Main 2026-12-19 08:21Z: this many consecutive Errno 101 across unrelated hosts inside RUNNER_CUT_WINDOW means the runner's own path is cut, not the hosts
 RUNNER_CUT_WINDOW = 120                             # the 101 streak only counts events that follow each other inside this many seconds
 CUT_415_WINDOW = 60                                 # order of Main 2026-12-19 10:13Z: a 415 is the second signature of the same egress fault, and eight of them across eight domains inside a minute trip the same cut-off
-_runner_cut = {"tripped": False, "which": "", "streak": 0, "hosts": [], "at": 0.0, "events": 0,
-               "s101": {"ev": [], "hosts": 0},
-               "s415": {"ev": [], "hosts": 0}}
+_runner_cut = {"tripped": False, "armed": False, "which": "", "streak": 0, "hosts": [], "at": 0.0, "events": 0,
+               "s101": {"ev": [], "hosts": 0, "peak": 0},
+               "s415": {"ev": [], "hosts": 0, "peak": 0}}
 _runner_cut_lock = threading.Lock()
 def _is_101(err):
     return "Errno 101" in str(err or "")
@@ -395,9 +395,12 @@ def note_signal(host, err):
     # different domains alternating two signatures, so each signature counts DISTINCT DOMAINS inside its own window,
     # whatever is interleaved between them. A 101 never resets the 415 window and a 415 never resets the 101 window;
     # a timeout, a ParseError, a 403, a 5xx or a success clears both, because it is a different thing.
-    # Eight distinct domains on one signature inside the window means the run is cut off, and the caller stops
-    # retrying instead of spending the budget on a dead path.
-    if _runner_cut["tripped"]: return True
+    # ORDER OF MAIN 2026-12-19 11:58Z: MEASUREMENT ONLY. These counters stop nothing and no caller may branch on them.
+    # Evidence (round 841, 2026-12-19 11:49Z): the only callers are the retry loops, which are exactly what a wave starves
+    # - that round's serial pass was skipped_no_budget and the live loop managed 24 spaced retries - so a counter fed only
+    # from there can never reach eight distinct domains inside a window; and wiring the primary pool into it would end a
+    # wave round at ~t=76s with dozens of sources unasked, trading coverage for a saving we do not need. What handles a
+    # wave is the honest partial publish and the next round's recovery. The numbers stay for the record.
     now = time.monotonic()
     sig = _sig(err)
     with _runner_cut_lock:
@@ -411,11 +414,11 @@ def note_signal(host, err):
         st["ev"].append((now, host))
         hosts = set(e[1] for e in st["ev"])
         st["hosts"] = len(hosts)
-        if len(hosts) >= RUNNER_CUT_STREAK:
-            _runner_cut["tripped"] = True; _runner_cut["which"] = sig
-            _runner_cut["streak"] = len(hosts); _runner_cut["hosts"] = sorted(hosts)
-            _runner_cut["at"] = now; _runner_cut["events"] = len(st["ev"])
-            return True
+        if len(hosts) > st.get("peak", 0):              # record the widest window this round saw; nothing acts on it
+            st["peak"] = len(hosts)
+            if len(hosts) >= _runner_cut["streak"]:     # keep the widest window of either signature, with the domains that made it
+                _runner_cut["which"] = sig; _runner_cut["streak"] = len(hosts)
+                _runner_cut["at"] = now; _runner_cut["events"] = len(st["ev"]); _runner_cut["hosts"] = sorted(hosts)
         return False
 
 ENRICH_DEADLINE = 1200                            # if the fetch phase already took this long, skip enrichment and publish (Main 2026-12-17 06:47Z): worst case must stay clear of the 25-min job timeout
@@ -533,9 +536,7 @@ def _live_retry_loop(byid):
         s = byid.get(sid)
         if not s: continue
         r = get(s)
-        if note_signal(_host_of(s), r[2]):
-            with _live_lock: _live["stopped"] = _live["stopped"] or "runner_cut_off"
-            return
+        note_signal(_host_of(s), r[2])       # measurement only: stops nothing (Main 2026-12-19 11:58Z)
         with _live_lock:
             _live["retried"] += 1
             if r[2] is None and not _live_closed["frozen"]:
@@ -654,18 +655,16 @@ def main():
                 _netpass["capped"]=True; _netpass["stopped"]=("breaker" if _breaker["fired"] else "budget"); break
             r=get(s); _netpass["retried"]+=1
             if r[2] is None: res[s["id"]]=r; _netpass["recovered"]+=1
-            if note_signal(_host_of(s), r[2]):
-                _netpass["stopped"]="runner_cut_off"; break
+            note_signal(_host_of(s), r[2])   # measurement only: stops nothing (Main 2026-12-19 11:58Z)
     if _cand:
         if _netpass["stopped"]=="cap": _stopmsg=", stopped at the %ds cap"%NET_PASS_CAP
         elif _netpass["stopped"]=="skipped_no_budget": _stopmsg=", skipped_no_budget: only %ds of fetch budget left (<%ds)"%(int(_netpass["budget_left"] or 0),NET_PASS_MIN_BUDGET)
         elif _netpass["stopped"]=="skipped_breaker": _stopmsg=", skipped_breaker: circuit breaker fired"
-        elif _netpass["stopped"]=="runner_cut_off": _stopmsg=", stopped early: runner cut off (%d distinct domains answering %s inside the window)"%(_runner_cut["streak"],_runner_cut["which"])
         elif _netpass["stopped"]: _stopmsg=", stopped early: "+_netpass["stopped"]
         else: _stopmsg=""
         print(f"network retry pass: {_netpass['candidates']} network-only failures, retried {_netpass['retried']}, recovered {_netpass['recovered']}"+_stopmsg, flush=True)
-    if _runner_cut["tripped"]:
-        print("runner cut off: %d distinct domains answered %s inside %ss (%d events) - stopped the retries; the next scheduled run does the work" % (_runner_cut["streak"], _runner_cut["which"], CUT_415_WINDOW if _runner_cut["which"]=="415" else RUNNER_CUT_WINDOW, _runner_cut["events"]), flush=True)
+    if _runner_cut["streak"]:
+        print("signal counters (measurement only - they stop nothing): up to %d distinct domains on %s inside the window (%d events)" % (_runner_cut["streak"], _runner_cut["which"], _runner_cut["events"]), flush=True)
     # DNS evidence for the wave (Main 2026-12-17 17:44Z): the moment-of-failure probes, plus a plain resolution test run right now.
     _dns_base=[]
     for f,h in zip(_DNS_BASE_F,DNS_REF_HOSTS):
@@ -822,9 +821,9 @@ def main():
             _fh=_gs.get("flap_history") or []
             _fh.append({"at":_gs["updated"],"reason":_flap_reason,"parse_skipped":_pn})   # Main 2026-12-17 15:07Z: every round where counting was skipped, with the reason
             _gs["flap_history"]=_fh[-20:]
-        _netpass["runner_cut"]=bool(_runner_cut["tripped"])
+        _netpass["runner_cut"]=False          # Main 2026-12-19 11:58Z: instrumentation only, it stops nothing
         _gs["last_net_pass"]=_netpass
-        _gs["last_runner_cut"]={"tripped":bool(_runner_cut["tripped"]),"which":_runner_cut["which"],"domains":_runner_cut["streak"],"events":_runner_cut["events"],"window_s":(CUT_415_WINDOW if _runner_cut["which"]=="415" else RUNNER_CUT_WINDOW),"at_s":round(max(0.0,_runner_cut["at"]-_run_start),1) if _runner_cut["at"] else None,"hosts_101":_runner_cut["s101"]["hosts"],"hosts_415":_runner_cut["s415"]["hosts"],"hosts":_runner_cut["hosts"][:20]}
+        _gs["last_runner_cut"]={"tripped":False,"armed":False,"which":_runner_cut["which"],"domains":_runner_cut["streak"],"events":_runner_cut["events"],"window_s":{"101":RUNNER_CUT_WINDOW,"415":CUT_415_WINDOW},"at_s":round(max(0.0,_runner_cut["at"]-_run_start),1) if _runner_cut["at"] else None,"peak_101":_runner_cut["s101"].get("peak",0),"peak_415":_runner_cut["s415"].get("peak",0),"hosts_101":_runner_cut["s101"]["hosts"],"hosts_415":_runner_cut["s415"]["hosts"],"hosts":_runner_cut["hosts"][:20],"note":"measurement only - these counters stop nothing (order of Main 2026-12-19 11:58Z)"}
         _gs["last_live_retry"]={"queued":_live["queued"],"retried":_live["retried"],"recovered":_live["recovered"],"stopped":_live["stopped"],
                                 "primary_capped":bool(_not_attempted),"primary_budget_s":PRIMARY_BUDGET,"reserve_s":_reserve_s,
                                 "not_attempted":_not_attempted,"first_attempts_s":round(_first_attempts_s,1)}
