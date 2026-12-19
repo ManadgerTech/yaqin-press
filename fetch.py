@@ -133,8 +133,12 @@ def _dns_report():
         v="spread: %d resolved (%d distinct addresses), %d failed"%(len(ok),len(addrs),len(bad))
     return {"samples":s,"verdict":v,"distinct_addrs":len(addrs),"shared_addrs":shared[:3],"resolved":len(ok),"failed":len(bad),"pending":len(pend)}
 
-def get(src):
-    for a in range(2):
+def get(src, tries=2):
+    # Main 2026-12-19 01:44Z: the first-attempt phase makes ONE real network call per source (tries=1) - a blind second attempt
+    # 8s later against a host cluster that is still angry buys almost nothing and eats the retry window. The answer-class retries
+    # below (415 with a plain Accept, 403 after 2s, ParseError with more time) stay in place for every call: those are the host
+    # telling us something, not a blind duplicate. Retries (live queue, serial pass) keep both tries.
+    for a in range(tries):
         if a and stop_fetching(): break             # the network is gone: do not spend a second attempt
         time.sleep(STAGGER_S)                       # stagger: 400 feeds from one IP otherwise look like a burst; pacing test 2026-12-18: 0.15 -> 0.35 was reverted the same morning (see data/pacing-test-2026-12-18.md)
         req=urllib.request.Request(src["url"],headers=feed_headers(src))
@@ -510,12 +514,12 @@ def get_retry(src):
     if stop_primary(): mark_not_attempted(src); return src,[],(SKIP_ERR if _breaker["fired"] else SKIP_BUDGET)
     time.sleep(0.75)                                   # Google News: spaced out, Google 429s a burst
     if stop_primary(): mark_not_attempted(src); return src,[],(SKIP_ERR if _breaker["fired"] else SKIP_BUDGET)
-    r=get(src)                                        # exactly one attempt: see get_direct
+    r=get(src, tries=1)                               # exactly one network call: see get_direct
     note_415(src, r[2]); offer_live_retry(src, r[2])
     return r
 def get_direct(src):
     if stop_primary(): mark_not_attempted(src); return src,[],(SKIP_ERR if _breaker["fired"] else SKIP_BUDGET)
-    r=get(src)                                        # exactly one attempt: a retry here would hold a pool slot a source never asked needs
+    r=get(src, tries=1)                               # exactly one network call: a retry here would hold a pool slot a source never asked needs
     note_415(src, r[2]); offer_live_retry(src, r[2])
     return r
 def main():
