@@ -164,7 +164,10 @@ jobs:
             exit 0
           fi
           echo "lag=$lag" >> "$GITHUB_OUTPUT"
-          if [ "$lag" -gt 1200 ]; then
+          # order of Main 2026-12-19 17:11Z: the fail threshold went 1200 -> 2400 seconds. Wave rounds make Pages build late
+          # (run 685 failed at lag 1535s while the site and the refresh were healthy), and a false alarm devalues the real one;
+          # 40 minutes still catches a real stop.
+          if [ "$lag" -gt 2400 ]; then
             echo "::error::the live page is serving a dataset ${lag}s older than the newest data commit - the reader is looking at an old number"
             exit 1
           elif [ "$lag" -gt 600 ]; then
