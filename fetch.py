@@ -373,6 +373,28 @@ _fetch_start = 0.0
 STAGGER_S = 0.15                                   # per-request stagger before each fetch; pacing test 2026-12-18 05:00Z raised it to 0.35 and REVERTED at 06:05Z on Main's order: ordinary rounds went 226-250s -> 358s (~40% slower) and a storm round published only 295/398 with 29 feeds never attempted. See data/pacing-test-2026-12-18.md
 NET_PASS_CAP = 600                                  # whole sequential retry pass for network-only failures (order of Main 2026-12-17 03:37Z, raised from 150 at 03:38Z: 150s only reached ~16 sources)
 NET_PASS_MIN_BUDGET = 90                            # never start the pass with less than this left in the fetch budget (Main 2026-12-17 06:45Z): waiting 25s and retrying nothing is the worst of both
+RUNNER_CUT_STREAK = 8                               # order of Main 2026-12-19 08:21Z: this many consecutive Errno 101 across unrelated hosts inside RUNNER_CUT_WINDOW means the runner's own path is cut, not the hosts
+RUNNER_CUT_WINDOW = 120                             # the streak only counts 101s that follow each other inside this many seconds
+_runner_cut = {"tripped": False, "streak": 0, "hosts": [], "at": 0.0}
+_runner_cut_lock = threading.Lock()
+def _is_101(err):
+    return "Errno 101" in str(err or "")
+def _host_of(src):
+    return urllib.parse.urlsplit(src.get("url", "")).netloc or src.get("id", "?")
+def note_101(host, err):
+    # returns True the moment the run looks cut off from the network: the caller then stops retrying instead of spending the budget on a dead path
+    if _runner_cut["tripped"]: return True
+    now = time.monotonic()
+    with _runner_cut_lock:
+        if not _is_101(err):
+            _runner_cut["streak"] = 0; _runner_cut["hosts"] = []; _runner_cut["at"] = 0.0
+            return False
+        if not _runner_cut["at"] or now - _runner_cut["at"] > RUNNER_CUT_WINDOW:
+            _runner_cut["streak"] = 0; _runner_cut["hosts"] = []
+        _runner_cut["streak"] += 1; _runner_cut["hosts"].append(host); _runner_cut["at"] = now
+        if _runner_cut["streak"] >= RUNNER_CUT_STREAK and len(set(_runner_cut["hosts"])) >= RUNNER_CUT_STREAK:
+            _runner_cut["tripped"] = True
+        return _runner_cut["tripped"]
 ENRICH_DEADLINE = 1200                            # if the fetch phase already took this long, skip enrichment and publish (Main 2026-12-17 06:47Z): worst case must stay clear of the 25-min job timeout
 def _net_only(err):
     # a source that failed because the runner lost the network, not because the source answered badly
@@ -488,6 +510,9 @@ def _live_retry_loop(byid):
         s = byid.get(sid)
         if not s: continue
         r = get(s)
+        if note_101(_host_of(s), r[2]):
+            with _live_lock: _live["stopped"] = _live["stopped"] or "runner_cut_off"
+            return
         with _live_lock:
             _live["retried"] += 1
             if r[2] is None and not _live_closed["frozen"]:
@@ -584,9 +609,10 @@ def main():
     # network-only retry pass (order of Main 2026-12-17 03:37Z): one retry per source, sequential - parallelism is what takes sites down.
     # One jittered wait at the start of the pass, not before every source: a 20-30s wait per source would eat the whole cap in waiting.
     # The queue is ordered by how many rounds each source has failed with a network error, so the time goes where recovery is likeliest.
-    _netpass={"candidates":0,"retried":0,"recovered":0,"capped":False,"stopped":""}
+    _netpass={"candidates":0,"retried":0,"recovered":0,"capped":False,"stopped":"","runner_cut":False}
     _cand=[s for s in active if s["id"] in res and _net_only(res[s["id"]][2]) and s["id"] not in _live_tried]
-    _cand.sort(key=lambda s:(-int(NETFAILS.get(s["id"],0) or 0), s["id"]))   # most-persistent failures first (order of Main 2026-12-17 03:38Z)
+    _cand.sort(key=lambda s:(0 if _is_101(res[s["id"]][2]) else 1, -int(NETFAILS.get(s["id"],0) or 0), s["id"]))   # order of Main 2026-12-19 08:21Z: Errno 101 goes ahead of everything else (the one failure where a second attempt seconds later has a real chance); timeouts and parse errors keep their place behind it, then most-persistent first (2026-12-17 03:38Z)
+    if _cand: print("retry queue: %d candidates, %d of them Errno 101 and sent first"%(len(_cand),sum(1 for s in _cand if _is_101(res[s["id"]][2]))),flush=True)
     _netpass["candidates"]=len(_cand)
     _passwait=random.uniform(20,30)
     _netpass["budget_left"]=int(max(0, FETCH_BUDGET - (time.monotonic()-_fetch_start-_breaker["paused"]))) if _cand else None
@@ -605,13 +631,18 @@ def main():
                 _netpass["capped"]=True; _netpass["stopped"]=("breaker" if _breaker["fired"] else "budget"); break
             r=get(s); _netpass["retried"]+=1
             if r[2] is None: res[s["id"]]=r; _netpass["recovered"]+=1
+            if note_101(_host_of(s), r[2]):
+                _netpass["stopped"]="runner_cut_off"; break
     if _cand:
         if _netpass["stopped"]=="cap": _stopmsg=", stopped at the %ds cap"%NET_PASS_CAP
         elif _netpass["stopped"]=="skipped_no_budget": _stopmsg=", skipped_no_budget: only %ds of fetch budget left (<%ds)"%(int(_netpass["budget_left"] or 0),NET_PASS_MIN_BUDGET)
         elif _netpass["stopped"]=="skipped_breaker": _stopmsg=", skipped_breaker: circuit breaker fired"
+        elif _netpass["stopped"]=="runner_cut_off": _stopmsg=", stopped early: runner cut off (%d consecutive Errno 101 across %d hosts)"%(_runner_cut["streak"],len(set(_runner_cut["hosts"])))
         elif _netpass["stopped"]: _stopmsg=", stopped early: "+_netpass["stopped"]
         else: _stopmsg=""
         print(f"network retry pass: {_netpass['candidates']} network-only failures, retried {_netpass['retried']}, recovered {_netpass['recovered']}"+_stopmsg, flush=True)
+    if _runner_cut["tripped"]:
+        print("runner cut off: %d consecutive Errno 101 across %d unrelated hosts inside %ss - stopped the retries; the next scheduled run does the work" % (_runner_cut["streak"], len(set(_runner_cut["hosts"])), RUNNER_CUT_WINDOW), flush=True)
     # DNS evidence for the wave (Main 2026-12-17 17:44Z): the moment-of-failure probes, plus a plain resolution test run right now.
     _dns_base=[]
     for f,h in zip(_DNS_BASE_F,DNS_REF_HOSTS):
@@ -768,7 +799,9 @@ def main():
             _fh=_gs.get("flap_history") or []
             _fh.append({"at":_gs["updated"],"reason":_flap_reason,"parse_skipped":_pn})   # Main 2026-12-17 15:07Z: every round where counting was skipped, with the reason
             _gs["flap_history"]=_fh[-20:]
+        _netpass["runner_cut"]=bool(_runner_cut["tripped"])
         _gs["last_net_pass"]=_netpass
+        _gs["last_runner_cut"]={"tripped":bool(_runner_cut["tripped"]),"streak":_runner_cut["streak"],"hosts":len(set(_runner_cut["hosts"])),"window_s":RUNNER_CUT_WINDOW,"at_s":round(max(0.0,_runner_cut["at"]-_run_start),1) if _runner_cut["at"] else None}
         _gs["last_live_retry"]={"queued":_live["queued"],"retried":_live["retried"],"recovered":_live["recovered"],"stopped":_live["stopped"],
                                 "primary_capped":bool(_not_attempted),"primary_budget_s":PRIMARY_BUDGET,"reserve_s":_reserve_s,
                                 "not_attempted":_not_attempted,"first_attempts_s":round(_first_attempts_s,1)}
