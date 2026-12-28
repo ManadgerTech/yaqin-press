@@ -1,0 +1,74 @@
+name: refresh-news
+on:
+  schedule:
+    - cron: "7,37 * * * *"
+    - cron: "22 * * * *"
+  workflow_dispatch:
+permissions: {contents: write}
+concurrency: {group: refresh, cancel-in-progress: false}
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          git fetch origin main
+          git reset --hard origin/main
+      - uses: actions/cache@v4
+        with: {path: .cache/b, key: 'b-${{ github.run_id }}', restore-keys: 'b-'}
+      - run: pip install -q trafilatura
+      # A previous round that could not reach GitHub leaves data/pending_push.json.
+      # It can only be in the tree if that round's push eventually landed (same
+      # commit), so clearing it here is enough; the note stays in the log.
+      - run: |
+          if [ -f data/pending_push.json ]; then
+            echo "previous round left a pending-push breadcrumb: $(cat data/pending_push.json)"
+            rm -f data/pending_push.json
+          fi
+      - run: python3 fetch.py
+      # History policy: never force-push. Commit the data normally, rebase on the
+      # current main, then push. This keeps commits made between checkout and push
+      # (code fixes, guard files) instead of erasing them.
+      # Order of Main 2026-12-18 20:00Z: a momentary network loss at push time must
+      # not throw the round away. Four attempts, backoff 10/30/60s, and a loud
+      # pending-push record instead of a silent failure.
+      - run: |
+          set +e
+          git config user.name "yaqin-bot"; git config user.email "bot@users.noreply.github.com"
+          git add data/
+          if git diff --cached --quiet; then echo "nothing to commit"; exit 0; fi
+          git commit -m "refresh $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          push_once() {
+            git rebase --abort >/dev/null 2>&1
+            git fetch origin main && git rebase -X theirs origin/main && git push origin HEAD:main
+          }
+          ok=0; attempt=0
+          for delay in 0 10 30 60; do
+            if [ "$delay" -gt 0 ]; then echo "push failed - waiting ${delay}s before the next attempt"; sleep "$delay"; fi
+            attempt=$((attempt+1))
+            echo "push attempt $attempt of 4"
+            if push_once; then ok=$attempt; break; fi
+          done
+          if [ "$ok" -gt 0 ]; then
+            echo "push succeeded on attempt $ok of 4 (retries used: $((ok-1)))"
+            if [ "$ok" -gt 1 ]; then
+              echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) push_succeeded_on_attempt=$ok" >> data/push-retries.log
+              git add data/push-retries.log
+              git commit -m "log: push retry ($ok)" >/dev/null 2>&1
+              git push origin HEAD:main || echo "note: the retry-log line did not push (the data already landed)"
+            fi
+            exit 0
+          fi
+          sha=$(git rev-parse HEAD)
+          printf '{"sha":"%s","at":"%s","reason":"push failed after 4 attempts"}\n' "$sha" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > data/pending_push.json
+          git add data/pending_push.json
+          git commit -m "pending push $sha" >/dev/null 2>&1
+          echo "PENDING PUSH: $sha did not reach GitHub after 4 attempts - one final attempt carrying the breadcrumb"
+          if git push origin HEAD:main; then
+            echo "the round's data and the pending-push breadcrumb landed on the final attempt"
+            exit 0
+          fi
+          echo "PUSH FAILED: the round's data never reached GitHub (sha $sha); recorded in data/pending_push.json, which the runner cannot keep"
+          cat data/pending_push.json
+          exit 1

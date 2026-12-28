@@ -1,0 +1,259 @@
+name: pages-guard
+
+# After every Pages deploy (and every 5 minutes), check that the live page is
+# real: HTTP 200 and index.html above 80 KB. If it is empty or short, rebuild
+# immediately, wait for recovery, and log the incident to data/deploy-guard.log.
+# Also checks the LAST PAGES BUILD's state: a failed build leaves the reader on
+# the previous dataset while the page itself still looks healthy (200, full
+# size). An errored build is rebuilt and watched; if it does not recover the job
+# fails. And it compares the live dataset's updated time with the newest data
+# commit, so a page that keeps an old number is reported instead of passing.
+
+on:
+  workflow_run:
+    workflows: ["refresh-news"]
+    types: [completed]
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pages: write
+  actions: write
+
+concurrency:
+  group: pages-guard
+  cancel-in-progress: false
+
+env:
+  SITE: "https://manadgertech.github.io/yaqin-press/"
+  MIN_BYTES: "81920"
+
+jobs:
+  guard:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check the last Pages build
+        id: build
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -u
+          api="https://api.github.com/repos/$REPO/pages/builds"
+          auth=(-H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" -H "X-GitHub-Api-Version: 2022-11-28")
+          last() { curl -s "${auth[@]}" -o /tmp/build.json -w '%{http_code}' "$api?per_page=1"; }
+          http=$(last)
+          st=$(jq -r '.[0].status // "unknown"' /tmp/build.json 2>/dev/null || echo unknown)
+          sha=$(jq -r '.[0].commit // ""' /tmp/build.json 2>/dev/null || echo "")
+          created=$(jq -r '.[0].created_at // ""' /tmp/build.json 2>/dev/null || echo "")
+          emsg=$(jq -r '.[0].error.message // ""' /tmp/build.json 2>/dev/null || echo "")
+          echo "last pages build: http=$http status=$st commit=${sha:0:8} created=$created error=$emsg"
+          echo "status=$st" >> "$GITHUB_OUTPUT"
+          echo "commit=$sha" >> "$GITHUB_OUTPUT"
+          echo "created=$created" >> "$GITHUB_OUTPUT"
+          echo "recovered=no" >> "$GITHUB_OUTPUT"
+          if [ "$st" != "errored" ]; then
+            echo "last build is not errored; the live page is not stale because of a build failure"
+            exit 0
+          fi
+          # a failed build leaves the reader on the previous dataset: rebuild now, then watch the build state
+          rb=$(curl -s -o /tmp/rebuild.json -w '%{http_code}' -X POST "${auth[@]}" "$api")
+          echo "rebuild via pages/builds: http=$rb"
+          start=$(date -u +%s)
+          rec="no"
+          newst="$st"
+          for wait in 20 20 30 40 60 60 60; do
+            sleep "$wait"
+            last > /dev/null
+            newst=$(jq -r '.[0].status // "unknown"' /tmp/build.json 2>/dev/null || echo unknown)
+            newc=$(jq -r '.[0].created_at // ""' /tmp/build.json 2>/dev/null || echo "")
+            echo "poll: status=$newst created=$newc"
+            if [ "$newst" = "built" ] && [ "$newc" != "$created" ]; then rec="yes"; break; fi
+          done
+          dur=$(( $(date -u +%s) - start ))
+          echo "recovered=$rec after ${dur}s (build status now $newst)"
+          echo "recovered=$rec" >> "$GITHUB_OUTPUT"
+          echo "rebuild_http=$rb" >> "$GITHUB_OUTPUT"
+          echo "build_s=$dur" >> "$GITHUB_OUTPUT"
+          if [ "$rec" != "yes" ]; then
+            echo "::error::last Pages build errored (commit ${sha:0:8}, created $created, $emsg) and a rebuild did not recover it in ${dur}s - the live page is serving an older dataset"
+            exit 1
+          fi
+
+      - name: Log a build incident
+        if: steps.build.outputs.recovered == 'yes'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          CREATED: ${{ steps.build.outputs.created }}
+          COMMIT: ${{ steps.build.outputs.commit }}
+          REBUILD_HTTP: ${{ steps.build.outputs.rebuild_http }}
+          BUILD_S: ${{ steps.build.outputs.build_s }}
+          TRIGGER: ${{ github.event_name }}
+        run: |
+          set -u
+          api="https://api.github.com/repos/$REPO/contents/data/deploy-guard.log"
+          line="first_bad=$CREATED trigger=$TRIGGER kind=pages_build_failed commit=${COMMIT:0:8} action=pages/builds rebuild_http=$REBUILD_HTTP recovered=yes build_s=$BUILD_S"
+          old=$(curl -s -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" "$api?ref=main")
+          sha=$(echo "$old" | jq -r '.sha // empty')
+          content=$(echo "$old" | jq -r '.content // empty' | base64 -d 2>/dev/null || true)
+          encoded=$(printf '%s\n%s\n' "$content" "$line" | base64 -w0)
+          body=$(jq -n --arg m "deploy-guard: pages build incident" --arg c "$encoded" --arg s "$sha" \
+            '{message:$m, content:$c, branch:"main"} + (if $s != "" then {sha:$s} else {} end)')
+          code=$(curl -s -o /tmp/log.json -w '%{http_code}' -X PUT \
+            -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+            -H "X-GitHub-Api-Version: 2022-11-28" -d "$body" "$api")
+          echo "log write: http=$code"
+          echo "### pages-guard build incident" >> "$GITHUB_STEP_SUMMARY"
+          echo "$line" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Check the live page
+        id: check
+        run: |
+          set -u
+          # a refresh run just pushed data: give the Pages build time to land
+          if [ "${{ github.event_name }}" = "workflow_run" ]; then sleep 45; fi
+          get() { curl -s -o /tmp/page.html -w '%{http_code} %{size_download}' --max-time 30 \
+            -H 'Cache-Control: no-cache' -H 'User-Agent: yaqin-pages-guard' "$SITE?guard=$(date +%s)"; }
+          read -r CODE SIZE <<< "$(get)"
+          echo "first check: http=$CODE size=$SIZE"
+          if [ "$CODE" != "200" ] || [ "$SIZE" -lt "$MIN_BYTES" ]; then
+            sleep 15
+            read -r CODE SIZE <<< "$(get)"
+            echo "second check: http=$CODE size=$SIZE"
+          fi
+          echo "code=$CODE" >> "$GITHUB_OUTPUT"
+          echo "size=$SIZE" >> "$GITHUB_OUTPUT"
+          if [ "$CODE" = "200" ] && [ "$SIZE" -ge "$MIN_BYTES" ]; then
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+            echo "first_bad=$(date -u +%FT%TZ)" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Check the live data is the newest published data
+        id: fresh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -u
+          head=$(curl -s -r 0-2000 --max-time 30 -H 'Cache-Control: no-cache' -H 'User-Agent: yaqin-pages-guard' "$SITE/data/articles.json?guard=$(date +%s)" || true)
+          live=$(printf '%s' "$head" | grep -o '"updated":"[^"]*"' | head -1 | cut -d'"' -f4 || true)
+          repo_commit=$(curl -s --max-time 30 -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/$REPO/commits?path=data/articles.json&per_page=1" \
+            | jq -r '.[0].commit.committer.date // empty' 2>/dev/null || true)
+          echo "live updated=$live repo last data commit=$repo_commit"
+          if [ -z "$live" ] || [ -z "$repo_commit" ]; then
+            echo "::warning::could not read the live updated time or the repo commit time - freshness check skipped"
+            exit 0
+          fi
+          live_ts=$(date -u -d "$live" +%s 2>/dev/null || true)
+          repo_ts=$(date -u -d "$repo_commit" +%s 2>/dev/null || true)
+          case "${live_ts:-x}${repo_ts:-x}" in
+            *[!0-9]*)
+              echo "::warning::could not parse the two timestamps (live=$live repo=$repo_commit) - freshness check skipped"
+              exit 0 ;;
+          esac
+          lag=$(( repo_ts - live_ts ))
+          echo "lag=${lag}s (live dataset vs newest data commit)"
+          if [ "$lag" -lt 0 ]; then
+            echo "live dataset timestamp is newer than the newest data commit; nothing to do"
+            exit 0
+          fi
+          echo "lag=$lag" >> "$GITHUB_OUTPUT"
+          # order of Main 2026-12-19 17:11Z: the fail threshold went 1200 -> 2400 seconds. Wave rounds make Pages build late
+          # (run 685 failed at lag 1535s while the site and the refresh were healthy), and a false alarm devalues the real one;
+          # 40 minutes still catches a real stop.
+          if [ "$lag" -gt 2400 ]; then
+            echo "::error::the live page is serving a dataset ${lag}s older than the newest data commit - the reader is looking at an old number"
+            exit 1
+          elif [ "$lag" -gt 600 ]; then
+            echo "::warning::the live page lags the newest data commit by ${lag}s (Pages build or CDN delay)"
+          fi
+
+      - name: Rebuild and wait for the page
+        id: fix
+        if: steps.check.outputs.ok == 'false'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          SIZE_BEFORE: ${{ steps.check.outputs.size }}
+        run: |
+          set -u
+          how="pages/builds"
+          http=$(curl -s -o /tmp/rebuild.json -w '%{http_code}' -X POST \
+            -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+            -H "X-GitHub-Api-Version: 2022-11-28" \
+            "https://api.github.com/repos/$REPO/pages/builds")
+          echo "rebuild via pages/builds: http=$http"
+          if [ "$http" -lt 200 ] || [ "$http" -ge 300 ]; then
+            how="rerun"
+            if [ -n "${RUN_ID:-}" ]; then
+              http=$(curl -s -o /dev/null -w '%{http_code}' -X POST \
+                -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+                "https://api.github.com/repos/$REPO/actions/runs/$RUN_ID/rerun")
+              echo "rebuild via rerun: http=$http"
+            else
+              http=0
+            fi
+          fi
+          start=$(date -u +%s)
+          rec="no"
+          SIZE_AFTER="$SIZE_BEFORE"
+          for wait in 20 20 30 40 60 60 60; do
+            sleep "$wait"
+            read -r CODE_AFTER SIZE_AFTER <<< "$(curl -s -o /tmp/page2.html -w '%{http_code} %{size_download}' --max-time 30 \
+              -H 'Cache-Control: no-cache' -H 'User-Agent: yaqin-pages-guard' "$SITE?guard=$(date +%s)")"
+            echo "poll: http=$CODE_AFTER size=$SIZE_AFTER"
+            if [ "$CODE_AFTER" = "200" ] && [ "$SIZE_AFTER" -ge "$MIN_BYTES" ]; then
+              rec="yes"
+              break
+            fi
+          done
+          dur=$(( $(date -u +%s) - start ))
+          echo "recovered=$rec after ${dur}s, size now $SIZE_AFTER"
+          {
+            echo "recovered=$rec"
+            echo "size_after=$SIZE_AFTER"
+            echo "how=$how"
+            echo "rebuild_http=$http"
+            echo "blank_s=$dur"
+          } >> "$GITHUB_OUTPUT"
+          if [ "$rec" != "yes" ]; then
+            echo "::error::live page still empty or short after a rebuild (size=$SIZE_AFTER)"
+            exit 1
+          fi
+
+      - name: Log the incident
+        if: steps.check.outputs.ok == 'false' && steps.fix.outputs.recovered == 'yes'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          FIRST_BAD: ${{ steps.check.outputs.first_bad }}
+          CODE_BEFORE: ${{ steps.check.outputs.code }}
+          SIZE_BEFORE: ${{ steps.check.outputs.size }}
+          SIZE_AFTER: ${{ steps.fix.outputs.size_after }}
+          HOW: ${{ steps.fix.outputs.how }}
+          REBUILD_HTTP: ${{ steps.fix.outputs.rebuild_http }}
+          BLANK_S: ${{ steps.fix.outputs.blank_s }}
+          TRIGGER: ${{ github.event_name }}
+        run: |
+          set -u
+          api="https://api.github.com/repos/$REPO/contents/data/deploy-guard.log"
+          line="first_bad=$FIRST_BAD trigger=$TRIGGER code_before=$CODE_BEFORE size_before=$SIZE_BEFORE action=$HOW rebuild_http=$REBUILD_HTTP recovered=yes size_after=$SIZE_AFTER blank_s=$BLANK_S"
+          old=$(curl -s -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" "$api?ref=main")
+          sha=$(echo "$old" | jq -r '.sha // empty')
+          content=$(echo "$old" | jq -r '.content // empty' | base64 -d 2>/dev/null || true)
+          encoded=$(printf '%s\n%s\n' "$content" "$line" | base64 -w0)
+          body=$(jq -n --arg m "deploy-guard: incident log" --arg c "$encoded" --arg s "$sha" \
+            '{message:$m, content:$c, branch:"main"} + (if $s != "" then {sha:$s} else {} end)')
+          code=$(curl -s -o /tmp/log.json -w '%{http_code}' -X PUT \
+            -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+            -H "X-GitHub-Api-Version: 2022-11-28" -d "$body" "$api")
+          echo "log write: http=$code"
+          echo "### pages-guard incident" >> "$GITHUB_STEP_SUMMARY"
+          echo "$line" >> "$GITHUB_STEP_SUMMARY"
